@@ -1,4 +1,4 @@
-#define AppName "DnsSwitcher"
+﻿#define AppName "DnsSwitcher"
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
@@ -32,6 +32,10 @@ UninstallDisplayIcon={app}\DnsSwitcher.ico,0
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+russian.LaunchDnsSwitcher=Запустить DnsSwitcher
+english.LaunchDnsSwitcher=Launch DnsSwitcher
+
 [Files]
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -40,6 +44,9 @@ Name: "{userprograms}\DnsSwitcher"; Filename: "{app}\DnsSwitcher.App.exe"; IconF
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DnsSwitcher"; ValueData: """{app}\DnsSwitcher.App.exe"""; Flags: uninsdeletevalue; Check: RegisterStartup
+
+[Run]
+Filename: "{app}\DnsSwitcher.App.exe"; Description: "{cm:LaunchDnsSwitcher}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\DnsSwitcher"
