@@ -45,13 +45,11 @@ internal sealed class MainWindow : Form
         split.Panel2.Controls.Add(details);
         check.Click += async (_, _) => await checkDns();
         cancel.Click += (_, _) => cancelCheck();
-        var folder = new Button { Text = "Открыть папку конфигурации", AutoSize = true };
-        folder.Click += (_, _) => openDirectory();
         var actions = new FlowLayoutPanel
         {
             AutoSize = true, Dock = DockStyle.Fill, Padding = new(8, 6, 8, 2)
         };
-        actions.Controls.AddRange([check, folder, cancel]);
+        actions.Controls.AddRange([check, cancel]);
 
         var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -62,7 +60,7 @@ internal sealed class MainWindow : Form
         layout.Controls.Add(split, 0, 2);
         var resultsPage = new TabPage("Проверка DNS");
         resultsPage.Controls.Add(layout);
-        settingsPage = new SettingsPage(settings, savePreferences);
+        settingsPage = new SettingsPage(settings, savePreferences, openDirectory);
         pages.TabPages.Add(resultsPage);
         pages.TabPages.Add(settingsPage);
         Controls.Add(pages);

@@ -6,16 +6,17 @@ namespace DnsSwitcher.App;
 
 internal sealed class SettingsPage : TabPage
 {
-    public SettingsPage(UserSettings settings, Action<Guid, bool, bool> savePreferences) : base("Настройки")
+    public SettingsPage(UserSettings settings, Action<Guid, bool, bool> savePreferences, Action openDirectory)
+        : base("Настройки")
     {
         var tabs = new TabControl { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(General(settings, savePreferences));
+        tabs.TabPages.Add(General(settings, savePreferences, openDirectory));
         tabs.TabPages.Add(new ListEditor(true));
         tabs.TabPages.Add(new ListEditor(false));
         Controls.Add(tabs);
     }
 
-    private static TabPage General(UserSettings settings, Action<Guid, bool, bool> savePreferences)
+    private static TabPage General(UserSettings settings, Action<Guid, bool, bool> savePreferences, Action openDirectory)
     {
         var page = new TabPage("Основные");
         var layout = new FlowLayoutPanel
@@ -72,7 +73,11 @@ internal sealed class SettingsPage : TabPage
                 message.Text = error.Message;
             }
         };
-        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, warp, save, message]);
+        var folder = new Button { Text = "Открыть папку конфигурации", AutoSize = true };
+        folder.Click += (_, _) => openDirectory();
+        layout.Controls.AddRange([
+            new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, warp, save, message, folder
+        ]);
         page.Controls.Add(layout);
         return page;
     }
@@ -94,13 +99,14 @@ internal sealed class ListEditor : TabPage
     private readonly Label note = new() { AutoEllipsis = true, Dock = DockStyle.Top, Height = 32, Padding = new(5) };
     private readonly FlowLayoutPanel buttons = new()
     {
-        Dock = DockStyle.Bottom, Height = 42, Padding = new(5), WrapContents = false
+        Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new(5)
     };
     private readonly Button add;
     private readonly Button remove;
     private readonly Button? up;
     private readonly Button? down;
     private string? loadedText;
+    private string loadedEditorText = "";
 
     public ListEditor(bool resolvers) : base(resolvers ? "DNS-серверы" : "Проверяемые сайты")
     {
@@ -144,6 +150,7 @@ internal sealed class ListEditor : TabPage
         }
         Button("Сохранить", Save);
         Button("Отмена", LoadFromFile);
+        Button("Обновить", RefreshFromFile);
         Controls.Add(grid);
         Controls.Add(raw);
         Controls.Add(note);
@@ -168,28 +175,57 @@ internal sealed class ListEditor : TabPage
 
     private void LoadFromFile()
     {
-        string text;
-        try
+        try { ShowFile(ReadText(), ""); }
+        catch (Exception error) { note.Text = error.Message; }
+    }
+
+    private void RefreshFromFile()
+    {
+        var text = ReadText();
+        if (string.Equals(text, loadedText, StringComparison.Ordinal))
         {
-            text = ReadText();
-            loadedText = text;
-        }
-        catch (Exception error)
-        {
-            note.Text = error.Message;
+            note.Text = "Файл не изменился.";
             return;
         }
 
+        if (HasUnsavedChanges() && MessageBox.Show(this,
+                "Загрузить файл с диска и сбросить несохранённые изменения?",
+                "Обновление списка", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
+        ShowFile(text, "Список обновлён из файла.");
+    }
+
+    private bool HasUnsavedChanges()
+    {
+        grid.EndEdit();
+        try
+        {
+            var editorText = raw.Visible ? raw.Text : FormatGrid();
+            return !string.Equals(editorText, loadedEditorText, StringComparison.Ordinal);
+        }
+        catch (FormatException)
+        {
+            return true;
+        }
+    }
+
+    private void ShowFile(string text, string message)
+    {
+        loadedText = text;
         try
         {
             LoadGrid(text);
             SwitchEditor(false);
-            note.Text = "";
+            loadedEditorText = FormatGrid();
+            note.Text = message;
         }
         catch (FormatException error)
         {
             raw.Text = text;
             SwitchEditor(true);
+            loadedEditorText = raw.Text;
             note.Text = $"Исправьте файл в редакторе. {error.Message}";
         }
     }
@@ -236,13 +272,10 @@ internal sealed class ListEditor : TabPage
             Configuration.ReadDomains(text);
 
         if (!string.Equals(ReadText(), loadedText, StringComparison.Ordinal))
-            throw new InvalidOperationException("Файл изменился вне приложения. Нажмите «Отмена», чтобы перечитать его.");
+            throw new InvalidOperationException("Файл изменился вне приложения. Нажмите «Обновить», чтобы перечитать его.");
 
         LocalFiles.Save(path, text);
-        loadedText = text;
-        LoadGrid(text);
-        SwitchEditor(false);
-        note.Text = "Список сохранён. Изменения вступят в силу при следующем замере.";
+        ShowFile(text, "Список сохранён. Изменения вступят в силу при следующем замере.");
     }
 
     private string FormatGrid()
