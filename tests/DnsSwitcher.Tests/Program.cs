@@ -1,9 +1,18 @@
 using System.Net;
+using System.Text.Json;
 using DnsSwitcher.Core;
 using DnsSwitcher.Infrastructure;
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Automatic WARP connection defaults on and preserves explicit settings", () => Check(() =>
+    {
+        Assert(new UserSettings().AutoConnectWarp, "New settings enable auto-connect");
+        Assert(JsonSerializer.Deserialize<UserSettings>("{}")?.AutoConnectWarp == true,
+            "A saved file without the option uses the default");
+        Assert(JsonSerializer.Deserialize<UserSettings>("""{"AutoConnectWarp":false}""")?.AutoConnectWarp == false,
+            "A saved opt-out stays off");
+    })),
     ("Configuration keeps resolver order and parses DoH", () => Check(() =>
     {
         var servers = Configuration.ReadResolvers("// Group\n192.0.2.1 https://dns.example/dns-query\n192.0.2.2\n192.0.2.2 null");

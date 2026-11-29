@@ -26,7 +26,7 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
-UninstallDisplayIcon={app}\DnsSwitcher.App.exe
+UninstallDisplayIcon={app}\DnsSwitcher.ico,0
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -36,7 +36,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\DnsSwitcher"; Filename: "{app}\DnsSwitcher.App.exe"
+Name: "{userprograms}\DnsSwitcher"; Filename: "{app}\DnsSwitcher.App.exe"; IconFilename: "{app}\DnsSwitcher.ico"; IconIndex: 0
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DnsSwitcher"; ValueData: """{app}\DnsSwitcher.App.exe"""; Flags: uninsdeletevalue; Check: RegisterStartup

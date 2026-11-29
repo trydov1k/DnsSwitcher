@@ -70,7 +70,7 @@ public static class LocalFiles
 }
 
 public sealed record UserSettings(Guid? AdapterId = null, bool UseDoh = false, bool Initialized = false,
-    bool AutoConnectWarp = false);
+    bool AutoConnectWarp = true);
 
 public sealed record Assignment(Guid Adapter, DnsState State);
 public sealed record PendingChange(Guid Adapter, DnsState Before, DnsState Requested);

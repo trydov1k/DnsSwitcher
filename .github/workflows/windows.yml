@@ -53,12 +53,28 @@ jobs:
             throw "The administrative companion is missing."
           }
 
+          $appIcon = Join-Path $install 'DnsSwitcher.ico'
+          $sourceIcon = 'src/DnsSwitcher.App/Assets/dns-on.ico'
+          if (!(Test-Path $appIcon) -or ((Get-FileHash $appIcon).Hash -ne (Get-FileHash $sourceIcon).Hash)) {
+            throw "The installed icon does not match the application icon."
+          }
+          $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'DnsSwitcher.lnk'
+          if (!(Test-Path $shortcutPath)) { throw "The Start menu shortcut is missing." }
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+          if (($shortcut.IconLocation -replace "",\s*", ",") -ne "$appIcon,0") {
+            throw "Unexpected Start menu icon: $($shortcut.IconLocation)"
+          }
+          $uninstall = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DnsSwitcher_is1'
+          $displayIcon = Get-ItemPropertyValue $uninstall -Name DisplayIcon
+          if ($displayIcon -ne "$appIcon,0") { throw "Unexpected installed apps icon: $displayIcon" }
+
           $configuration = Join-Path $env:LOCALAPPDATA 'DnsSwitcher'
           New-Item -ItemType Directory -Path $configuration -Force | Out-Null
           Set-Content (Join-Path $configuration 'servicesToUnblock.config') 'chatgpt.com'
           $result = Start-Process (Join-Path $install 'unins000.exe') -ArgumentList $flags -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Uninstallation failed: $($result.ExitCode)" }
           if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or
+              (Test-Path $appIcon) -or (Test-Path $shortcutPath) -or (Test-Path $uninstall) -or
               ((Test-Path $run) -and ($null -ne (Get-Item $run).GetValue('DnsSwitcher')))) {
             throw "The uninstaller left application files, settings or an autostart entry."
           }
