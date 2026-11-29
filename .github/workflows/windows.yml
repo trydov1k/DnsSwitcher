@@ -30,7 +30,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || (github.ref == 'refs/heads/release/v0.1.0' && 'v0.1.0') || '' }}
         run: |
           $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG -replace '^v', '' } else { '0.1.0-dev' }
           ./installer/Build.ps1 -Version $version
@@ -117,3 +117,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" DnsSwitcher-Setup-x64.exe
+
+  publish-initial-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v0.1.0'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DnsSwitcher-Setup-x64
+      - name: Publish v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: f7d466bd0951a5c12a18e3acd8a6057d7a55e511
+        run: |
+          gh release create v0.1.0 DnsSwitcher-Setup-x64.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" \
+            --title "DnsSwitcher v0.1.0" --notes-file - <<'NOTES'
+          Первая версия DnsSwitcher для Windows 11 x64.
+
+          - Проверка DNS-серверов по доступности выбранных сайтов, стабильности и задержке.
+          - Переключение IPv4 DNS из трея, поддержка DNS по HTTPS и интеграция с Cloudflare WARP.
+          - Настройки, список DNS-серверов и список сайтов в главном окне.
+          - Установщик включает среду .NET и устанавливает службу переключения DNS.
+
+          Скачайте `DnsSwitcher-Setup-x64.exe`. Установка и первый запуск описаны в [README](https://github.com/trydov1k/DnsSwitcher/blob/v0.1.0/README.md).
+          NOTES
