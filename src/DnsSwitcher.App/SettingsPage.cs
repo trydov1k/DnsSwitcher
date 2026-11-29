@@ -111,6 +111,10 @@ internal sealed class ListEditor : TabPage
             grid.Columns.Add("ip", "IPv4-адрес");
             grid.Columns.Add("template", "HTTPS-адрес DoH");
             grid.Columns.Add("group", "Группа");
+            grid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                Name = "enabled", HeaderText = "Проверять", MinimumWidth = 85, FillWeight = 65
+            });
             grid.Columns["template"]!.FillWeight = 220;
         }
         else
@@ -123,6 +127,8 @@ internal sealed class ListEditor : TabPage
         add = Button("Добавить", () =>
         {
             var index = grid.Rows.Add();
+            if (resolvers)
+                grid.Rows[index].Cells["enabled"].Value = true;
             grid.CurrentCell = grid.Rows[index].Cells[0];
             grid.BeginEdit(true);
         });
@@ -199,7 +205,8 @@ internal sealed class ListEditor : TabPage
         if (resolvers)
         {
             foreach (var resolver in Configuration.ReadResolvers(input))
-                grid.Rows.Add(resolver.Address.ToString(), resolver.Template?.AbsoluteUri ?? "", resolver.Group);
+                grid.Rows.Add(resolver.Address.ToString(), resolver.Template?.AbsoluteUri ?? "",
+                    resolver.Group, resolver.Enabled);
         }
         else
         {
@@ -265,6 +272,8 @@ internal sealed class ListEditor : TabPage
                 output.Append("// ").AppendLine(group);
                 lastGroup = group;
             }
+            if (row.Cells["enabled"].Value is false)
+                output.Append("disabled ");
             output.Append(value).Append(' ').AppendLine(template.Length == 0 ? "null" : template);
         }
 

@@ -4,14 +4,14 @@ using System.Net.Sockets;
 
 namespace DnsSwitcher.Core;
 
-public sealed record Resolver(IPAddress Address, Uri? Template, string Group);
+public sealed record Resolver(IPAddress Address, Uri? Template, string Group, bool Enabled = true);
 
 public static class Configuration
 {
     public static Resolver[] ReadResolvers(string text)
     {
         var result = new List<Resolver>();
-        var previous = new Dictionary<IPAddress, (Uri? Template, int Line)>();
+        var previous = new Dictionary<IPAddress, (Resolver Resolver, int Line)>();
         var group = "";
         foreach (var (value, line) in Lines(text))
         {
@@ -22,9 +22,13 @@ public static class Configuration
             }
 
             var fields = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var address = ParseIPv4(fields[0]);
+            var enabled = fields[0] != "disabled";
+            if (!enabled)
+                fields = fields[1..];
+
+            var address = fields.Length > 0 ? ParseIPv4(fields[0]) : null;
             if (address is null || fields.Length > 2)
-                throw Error("dns.config", line, "Ожидается IPv4 и необязательный HTTPS-адрес или null.");
+                throw Error("dns.config", line, "Ожидается IPv4 и необязательный HTTPS-адрес или null. Для отключения добавьте disabled перед IPv4.");
 
             Uri? template = null;
             if (fields.Length == 2 && fields[1] != "null")
@@ -36,13 +40,15 @@ public static class Configuration
 
             if (previous.TryGetValue(address, out var existing))
             {
-                if (!string.Equals(existing.Template?.AbsoluteUri, template?.AbsoluteUri, StringComparison.Ordinal))
+                if (existing.Resolver.Enabled != enabled ||
+                    !string.Equals(existing.Resolver.Template?.AbsoluteUri, template?.AbsoluteUri, StringComparison.Ordinal))
                     throw Error("dns.config", line, $"Для {address} уже указан другой режим в строке {existing.Line}.");
                 continue;
             }
 
-            previous.Add(address, (template, line));
-            result.Add(new(address, template, group));
+            var resolver = new Resolver(address, template, group, enabled);
+            previous.Add(address, (resolver, line));
+            result.Add(resolver);
         }
 
         return result.Count > 0 ? result.ToArray() : throw Error("dns.config", null, "Добавьте DNS-сервер.");

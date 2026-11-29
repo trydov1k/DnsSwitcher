@@ -108,7 +108,15 @@ internal sealed class MainWindow : Form
         var winner = report.FirstOrDefault(result => result.Eligible);
         foreach (var result in report)
         {
-            var index = grid.Rows.Add(result.Resolver.Address.ToString(), result.Resolver.Group,
+            var address = result.Resolver.Address.ToString();
+            var group = result.Resolver.Group;
+            if (!result.Resolver.Enabled)
+            {
+                grid.Rows.Add(address, group, "—", "—", "—", "Отключено");
+                continue;
+            }
+
+            var index = grid.Rows.Add(address, group,
                 result.Template is null ? "DNS" : "DoH", $"{result.Successful}/{result.Attempts}",
                 double.IsFinite(result.Median) ? result.Median.ToString("0.0") : "—",
                 !result.Eligible ? "Не подходит" : dnsOnly ? "DNS отвечает" : result == winner ? "Победитель" : "Подходит");

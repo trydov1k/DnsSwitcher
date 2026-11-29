@@ -66,6 +66,32 @@ var tests = new (string Name, Func<Task> Run)[]
         Throws<FormatException>(() => Configuration.ReadResolvers("2001:db8::1 null"));
         Throws<FormatException>(() => Configuration.ReadResolvers("// Empty"));
     })),
+    ("Disabled DNS entries appear after measured candidates without network probes", async () =>
+    {
+        var resolvers = Configuration.ReadResolvers(
+            "// Group\ndisabled 192.0.2.4 https://dns.example/query\ndisabled 192.0.2.3\n192.0.2.1 null");
+        Assert(resolvers.Length == 3 && !resolvers[0].Enabled && !resolvers[1].Enabled && resolvers[2].Enabled &&
+            resolvers[0].Group == "Group" && resolvers[0].Template?.Host == "dns.example",
+            "Disabled entries keep their position, group and DoH address; legacy entries remain enabled");
+        Throws<FormatException>(() => Configuration.ReadResolvers("192.0.2.1 null\ndisabled 192.0.2.1 null"));
+        Throws<FormatException>(() => Configuration.ReadResolvers("disabled"));
+
+        var probe = new ControlledProbe();
+        var benchmark = new Benchmark(probe);
+        var results = await benchmark.RunAsync(resolvers, ["example.org"], default);
+        Assert(results.Select(result => result.Resolver).SequenceEqual([resolvers[2], resolvers[0], resolvers[1]]) &&
+            results[0].Eligible && results.Skip(1).All(result => !result.Eligible && result.Attempts == 0) &&
+            probe.DohCalls == 0 && probe.HttpsCalls == 1, "Disabled entries are listed after checked and ranked entries");
+
+        var skipped = new ProtocolProbe();
+        results = await new Benchmark(skipped).RunAsync(resolvers[..2], ["example.org"], default, dnsOnly: true);
+        Assert(results.Length == 2 && results.All(result => !result.Eligible && result.Sites.Count == 0) &&
+            skipped.Dns.Count == 0 && skipped.Https.Count == 0,
+            "An all-disabled list is displayed without network probes, including in WARP mode");
+
+        results = await benchmark.RunAsync([resolvers[0] with { Enabled = true }], ["chatgpt.com"], default);
+        Assert(results.Single().Eligible && probe.DohCalls == 3, "Re-enabling a resolver restores its original DoH probe");
+    }),
     ("Domains are normalized and validated", () => Check(() =>
     {
         var sites = Configuration.ReadDomains("ChatGPT.com\nchatgpt.com.\nпример.рф");

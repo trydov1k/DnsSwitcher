@@ -14,7 +14,9 @@ public sealed record SiteResult(string Domain, IReadOnlyList<DnsAttempt> Attempt
 
 public sealed record ResolverResult(Resolver Resolver, Uri? Template, int Position, IReadOnlyList<SiteResult> Sites)
 {
-    public bool Eligible => Sites.All(site => site.Succeeded);
+    public static ResolverResult Skipped(Resolver resolver, int position) => new(resolver, null, position, []);
+
+    public bool Eligible => Resolver.Enabled && Sites.All(site => site.Succeeded);
     public int Attempts => Sites.Sum(site => site.Attempts.Count);
     public int Successful => Sites.Sum(site => site.Attempts.Count(attempt => attempt.Succeeded));
 
@@ -43,8 +45,9 @@ public sealed class Benchmark(INetworkProbe probe)
     public async Task<ResolverResult[]> RunAsync(Resolver[] resolvers, string[] domains,
         CancellationToken cancellation, bool dnsOnly = false)
     {
-        var results = new ResolverResult[resolvers.Length];
-        await Parallel.ForEachAsync(Enumerable.Range(0, resolvers.Length), new ParallelOptions
+        var enabled = Enumerable.Range(0, resolvers.Length).Where(index => resolvers[index].Enabled);
+        var results = new ResolverResult?[resolvers.Length];
+        await Parallel.ForEachAsync(enabled, new ParallelOptions
         {
             MaxDegreeOfParallelism = 4,
             CancellationToken = cancellation
@@ -76,8 +79,10 @@ public sealed class Benchmark(INetworkProbe probe)
             results[index] = new(resolver, template, index, sites);
         });
 
-        return results.OrderByDescending(result => result.Eligible)
-            .ThenByDescending(result => (double)result.Successful / result.Attempts)
+        return results.Select((result, index) => result ?? ResolverResult.Skipped(resolvers[index], index))
+            .OrderByDescending(result => result.Resolver.Enabled)
+            .ThenByDescending(result => result.Eligible)
+            .ThenByDescending(result => result.Attempts == 0 ? 0 : (double)result.Successful / result.Attempts)
             .ThenBy(result => result.Median)
             .ThenBy(result => result.Position)
             .ToArray();

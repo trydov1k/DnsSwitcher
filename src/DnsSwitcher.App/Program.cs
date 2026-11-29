@@ -114,6 +114,16 @@ internal sealed class TrayApplication : ApplicationContext
                 return;
 
             var resolvers = Configuration.ReadResolvers(LocalFiles.ReadText(LocalFiles.DnsPath));
+            if (resolvers.All(resolver => !resolver.Enabled))
+            {
+                const string message = "Все DNS-серверы выключены. Включите хотя бы один в настройках.";
+                results.LoadReport(adapterName ?? id.ToString(), resolvers.Select(ResolverResult.Skipped).ToArray());
+                results.SetNote(message);
+                if (action == Operation.Enable)
+                    Notify(message, ToolTipIcon.Warning);
+                return;
+            }
+
             var domains = Configuration.ReadDomains(LocalFiles.ReadText(LocalFiles.SitesPath));
             var network = NetworkBinding.Capture(id);
             using var disconnected = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
