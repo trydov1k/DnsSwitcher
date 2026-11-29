@@ -34,6 +34,34 @@ jobs:
         run: |
           $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG -replace '^v', '' } else { '0.1.0-dev' }
           ./installer/Build.ps1 -Version $version
+      - name: Verify installer and uninstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Resolve-Path 'artifacts/installer/DnsSwitcher-Setup-x64.exe'
+          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          $result = Start-Process $setup -ArgumentList $flags -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "Installation failed: $($result.ExitCode)" }
+
+          $install = Join-Path $env:ProgramFiles 'DnsSwitcher'
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $startup = Get-ItemPropertyValue $run -Name DnsSwitcher
+          if ($startup -ne ('"' + (Join-Path $install 'DnsSwitcher.App.exe') + '"')) {
+            throw "Autostart entry is missing or incorrect."
+          }
+          if (!(Test-Path (Join-Path $install 'DnsSwitcher.Admin.exe'))) {
+            throw "The administrative companion is missing."
+          }
+
+          $configuration = Join-Path $env:LOCALAPPDATA 'DnsSwitcher'
+          New-Item -ItemType Directory -Path $configuration -Force | Out-Null
+          Set-Content (Join-Path $configuration 'servicesToUnblock.config') 'chatgpt.com'
+          $result = Start-Process (Join-Path $install 'unins000.exe') -ArgumentList $flags -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "Uninstallation failed: $($result.ExitCode)" }
+          if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or
+              (Get-ItemPropertyValue $run -Name DnsSwitcher -ErrorAction SilentlyContinue)) {
+            throw "The uninstaller left application files, settings or an autostart entry."
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: DnsSwitcher-Setup-x64

@@ -88,8 +88,7 @@ begin
 
   if ResultCode <> 0 then
   begin
-    MsgBox(Format('DNS cleanup failed (code %d). DnsSwitcher is still installed. Try again after checking the adapter and closing any active DNS operation.',
-                 [ResultCode]), mbError, MB_OK);
+    MsgBox(Format('DNS cleanup failed (code %d). DnsSwitcher is still installed. Try again after checking the adapter and closing any active DNS operation.', [ResultCode]), mbError, MB_OK);
     Exit;
   end;
 
