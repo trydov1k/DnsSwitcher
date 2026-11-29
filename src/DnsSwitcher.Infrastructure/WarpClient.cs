@@ -98,6 +98,27 @@ public sealed class WarpClient
         }
     }
 
+    public async Task<string?> ReadConnectionStatusAsync(CancellationToken cancellation)
+    {
+        try
+        {
+            var output = await run("status", cancellation);
+            if (IsConnected(output))
+                return "подключён";
+            if (ReportsState(output, "Disconnected"))
+                return "отключён";
+            if (ReportsState(output, "Connecting"))
+                return "подключается";
+            if (ReportsState(output, "Disconnecting"))
+                return "отключается";
+            return "статус недоступен";
+        }
+        catch (WarpCliNotFoundException)
+        {
+            return null;
+        }
+    }
+
     public async Task<bool> IsConnectedAsync(CancellationToken cancellation) =>
         IsConnected(await run("status", cancellation));
 

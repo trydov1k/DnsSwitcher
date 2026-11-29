@@ -32,50 +32,49 @@ internal sealed class TrayApplication : ApplicationContext
 {
     private readonly ContextMenuStrip menu = new();
     private readonly NotifyIcon icon;
-    private readonly ToolStripMenuItem status = new("DNS") { Enabled = false };
-    private readonly ToolStripMenuItem check;
+    private readonly ToolStripMenuItem adapter = new() { Enabled = false };
+    private readonly ToolStripMenuItem status = new() { Enabled = false };
     private readonly ToolStripMenuItem enable;
     private readonly ToolStripMenuItem disable;
-    private readonly ToolStripMenuItem cancel;
-    private readonly ToolStripMenuItem preferences;
     private readonly ToolStripMenuItem exit;
-    private readonly StatusWindow results = new();
+    private readonly StatusWindow results;
     private UserSettings settings;
     private CancellationTokenSource? operation;
     private string? adapterName;
+    private string dnsStatus = "";
+    private string? warpStatus;
+    private CancellationTokenSource? statusRefresh;
     private bool writing;
+    private bool editingSettings;
 
     public TrayApplication(UserSettings settings)
     {
         this.settings = settings;
-        check = new("Проверить DNS", null, async (_, _) => await RunAsync(Operation.Check));
-        enable = new("Вкл", null, async (_, _) => await RunAsync(Operation.Enable));
-        disable = new("Выкл", null, async (_, _) => await RunAsync(Operation.Disable));
-        cancel = new("Отменить замер", null, (_, _) => operation?.Cancel());
-        preferences = new("Настройки", null, (_, _) => EditSettings());
-        var folder = new ToolStripMenuItem("Открыть папку конфигурации", null, (_, _) => OpenDirectory());
+        results = new(() => RunAsync(Operation.Check), EditSettings, OpenDirectory, () => operation?.Cancel());
+        enable = new("Подключить", null, async (_, _) => await RunAsync(Operation.Enable));
+        disable = new("Отключить", null, async (_, _) => await RunAsync(Operation.Disable));
         exit = new("Выход", null, (_, _) => ExitThread());
-        menu.Items.AddRange([status, new ToolStripSeparator(), check, enable, disable, cancel,
-            new ToolStripSeparator(), preferences, folder, exit]);
-        menu.Opening += (_, _) =>
+        menu.Items.AddRange([adapter, status, new ToolStripSeparator(), enable, disable, exit]);
+        menu.Opening += async (_, _) =>
         {
+            warpStatus = "проверка…";
             RefreshState();
-            UpdateMenu();
+            UpdateControls();
+            await RefreshWarpStatusAsync();
         };
+        menu.Closed += (_, _) => statusRefresh?.Cancel();
         icon = new NotifyIcon
         {
             Icon = SystemIcons.Application, Text = "DnsSwitcher", ContextMenuStrip = menu, Visible = true
         };
-        icon.DoubleClick += (_, _) =>
+        icon.MouseClick += (_, args) =>
         {
-            if (this.settings.AdapterId is null && operation is null)
-                EditSettings();
-            else
+            if (args.Button == MouseButtons.Left)
                 ShowResults();
         };
 
         RefreshState();
-        UpdateMenu();
+        UpdateControls();
         if (settings.AdapterId is null)
         {
             var firstRun = new System.Windows.Forms.Timer { Interval = 1 };
@@ -90,7 +89,7 @@ internal sealed class TrayApplication : ApplicationContext
 
     private async Task RunAsync(Operation action)
     {
-        if (operation is not null)
+        if (operation is not null || editingSettings)
             return;
 
         using var lifetime = new CancellationTokenSource();
@@ -98,7 +97,7 @@ internal sealed class TrayApplication : ApplicationContext
         writing = action == Operation.Disable;
         try
         {
-            UpdateMenu();
+            UpdateControls();
             if (action == Operation.Disable)
             {
                 await DisableAsync(lifetime.Token);
@@ -191,7 +190,7 @@ internal sealed class TrayApplication : ApplicationContext
             writing = false;
             operation = null;
             RefreshState();
-            UpdateMenu();
+            UpdateControls();
         }
     }
 
@@ -340,7 +339,7 @@ internal sealed class TrayApplication : ApplicationContext
     private async Task ApplyAsync(string command, string[] arguments)
     {
         writing = true;
-        UpdateMenu();
+        UpdateControls();
         var launch = AdminLaunch();
         launch.ArgumentList.Add(command);
         foreach (var argument in arguments)
@@ -387,17 +386,26 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void EditSettings()
     {
+        if (operation is not null || editingSettings)
+            return;
+
+        editingSettings = true;
+        UpdateControls();
         try
         {
             using var window = new SettingsWindow(settings, SavePreferences);
-            window.ShowDialog();
+            window.ShowDialog(results.Visible ? results : null);
         }
         catch (Exception error)
         {
             MessageBox.Show(error.Message, "Настройки DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        RefreshState();
-        UpdateMenu();
+        finally
+        {
+            editingSettings = false;
+            RefreshState();
+            UpdateControls();
+        }
     }
 
     private void SavePreferences(Guid adapter, bool useDoh, bool autoRun, bool autoConnectWarp)
@@ -405,7 +413,7 @@ internal sealed class TrayApplication : ApplicationContext
         if (adapter != settings.AdapterId && SwitchJournal.Read().Applied is { } prior &&
             NetworkBinding.List().Any(item => item.Id == prior.Adapter) &&
             WindowsDns.Read(prior.Adapter).Matches(prior.State))
-            throw new InvalidOperationException("Сначала нажмите «Выкл» для прежнего адаптера.");
+            throw new InvalidOperationException("Сначала нажмите «Отключить» для прежнего адаптера.");
 
         var previous = StartupRegistration.IsEnabled();
         StartupRegistration.SetEnabled(autoRun);
@@ -425,32 +433,67 @@ internal sealed class TrayApplication : ApplicationContext
     private void RefreshState()
     {
         adapterName = NetworkBinding.List().FirstOrDefault(item => item.Id == settings.AdapterId)?.Name;
-        if (settings.AdapterId is not { } id || adapterName is null)
+        adapter.Text = adapterName is null ? "Адаптер не выбран" : $"Адаптер: {adapterName}";
+        status.ToolTipText = null;
+        dnsStatus = "—";
+        if (settings.AdapterId is { } id && adapterName is not null)
         {
-            status.Text = "Выберите сетевой адаптер";
-            return;
+            try
+            {
+                var actual = WindowsDns.Read(id);
+                var journal = SwitchJournal.Read();
+                dnsStatus = actual.Describe() +
+                    (journal.Pending is null && journal.Trial is null ? "" : " · незавершённое переключение");
+            }
+            catch (Exception error)
+            {
+                dnsStatus = "статус недоступен";
+                status.ToolTipText = error.Message;
+            }
         }
+        UpdateStatusText();
+    }
 
+    private async Task RefreshWarpStatusAsync()
+    {
+        statusRefresh?.Cancel();
+        using var request = new CancellationTokenSource();
+        statusRefresh = request;
         try
         {
-            var actual = WindowsDns.Read(id);
-            var journal = SwitchJournal.Read();
-            status.Text = $"{adapterName}: {actual.Describe()}" +
-                (journal.Pending is null && journal.Trial is null ? "" : " · незавершённое переключение");
+            var current = await new WarpClient().ReadConnectionStatusAsync(request.Token);
+            if (!request.IsCancellationRequested)
+            {
+                warpStatus = current;
+                UpdateStatusText();
+            }
         }
-        catch (Exception error)
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception)
         {
-            status.Text = $"{adapterName}: {error.Message}";
+            if (!request.IsCancellationRequested)
+            {
+                warpStatus = "статус недоступен";
+                UpdateStatusText();
+            }
+        }
+        finally
+        {
+            if (statusRefresh == request)
+                statusRefresh = null;
         }
     }
 
-    private void UpdateMenu()
+    private void UpdateStatusText() => status.Text = warpStatus is null
+        ? $"DNS: {dnsStatus}" : $"DNS: {dnsStatus} · WARP: {warpStatus}";
+
+    private void UpdateControls()
     {
-        var idle = operation is null;
-        check.Enabled = enable.Enabled = idle && adapterName is not null;
-        disable.Enabled = idle;
-        cancel.Visible = !idle && !writing;
-        preferences.Enabled = exit.Enabled = idle;
+        var idle = operation is null && !editingSettings;
+        var canCheck = idle && adapterName is not null;
+        enable.Enabled = canCheck;
+        disable.Enabled = exit.Enabled = idle;
+        results.UpdateActions(canCheck, idle, operation is not null && !writing);
     }
 
     private void Notify(string message) =>
@@ -460,6 +503,8 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (!results.Visible)
             results.Show();
+        if (results.WindowState == FormWindowState.Minimized)
+            results.WindowState = FormWindowState.Normal;
         results.Activate();
     }
 
@@ -480,6 +525,7 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (disposing)
         {
+            statusRefresh?.Cancel();
             icon.Visible = false;
             icon.Dispose();
             menu.Dispose();

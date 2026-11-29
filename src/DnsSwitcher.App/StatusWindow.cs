@@ -4,7 +4,10 @@ namespace DnsSwitcher.App;
 
 internal sealed class StatusWindow : Form
 {
-    private readonly Label note = new() { AutoSize = true, Padding = new(8), Dock = DockStyle.Top };
+    private readonly Label note = new() { AutoSize = true, Padding = new(8), Dock = DockStyle.Fill };
+    private readonly Button check = new() { Text = "Проверить DNS", AutoSize = true };
+    private readonly Button settings = new() { Text = "Настройки", AutoSize = true };
+    private readonly Button cancel = new() { Text = "Отменить замер", AutoSize = true, Visible = false };
     private readonly DataGridView grid = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
@@ -19,10 +22,10 @@ internal sealed class StatusWindow : Form
     private readonly Dictionary<(int Position, string Domain), string?> warpResults = [];
     private bool dnsOnly;
 
-    public StatusWindow()
+    public StatusWindow(Func<Task> checkDns, Action editSettings, Action openDirectory, Action cancelCheck)
     {
-        Text = "DnsSwitcher — результаты";
-        MinimumSize = new(590, 400);
+        Text = "DnsSwitcher";
+        MinimumSize = new(620, 400);
         Size = new(820, 520);
         StartPosition = FormStartPosition.CenterScreen;
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
@@ -37,8 +40,25 @@ internal sealed class StatusWindow : Form
         grid.SelectionChanged += (_, _) => ShowDetails();
         split.Panel1.Controls.Add(grid);
         split.Panel2.Controls.Add(details);
-        Controls.Add(split);
-        Controls.Add(note);
+        check.Click += async (_, _) => await checkDns();
+        settings.Click += (_, _) => editSettings();
+        cancel.Click += (_, _) => cancelCheck();
+        var folder = new Button { Text = "Открыть папку конфигурации", AutoSize = true };
+        folder.Click += (_, _) => openDirectory();
+        var actions = new FlowLayoutPanel
+        {
+            AutoSize = true, Dock = DockStyle.Fill, Padding = new(8, 6, 8, 2)
+        };
+        actions.Controls.AddRange([check, settings, folder, cancel]);
+
+        var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(actions, 0, 0);
+        layout.Controls.Add(note, 0, 1);
+        layout.Controls.Add(split, 0, 2);
+        Controls.Add(layout);
         Shown += (_, _) => split.SplitterDistance = split.Height / 2;
         FormClosing += (_, args) =>
         {
@@ -48,7 +68,14 @@ internal sealed class StatusWindow : Form
                 Hide();
             }
         };
-        SetNote("Запустите проверку DNS из меню в трее.");
+        SetNote("Результаты появятся после проверки DNS.");
+    }
+
+    public void UpdateActions(bool canCheck, bool canEditSettings, bool canCancel)
+    {
+        check.Enabled = canCheck;
+        settings.Enabled = canEditSettings;
+        cancel.Visible = canCancel;
     }
 
     public void SetNote(string text) => note.Text = text;
