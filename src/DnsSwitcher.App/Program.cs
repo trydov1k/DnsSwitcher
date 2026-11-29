@@ -127,8 +127,6 @@ internal sealed class TrayApplication : ApplicationContext
             var invalidated = false;
             ResolverResult[] report;
             results.SetNote("Выполняется замер…");
-            if (action == Operation.Check)
-                ShowResults();
             NetworkChange.NetworkAddressChanged += CheckNetwork;
             try
             {
@@ -153,13 +151,13 @@ internal sealed class TrayApplication : ApplicationContext
             results.LoadReport(adapterName ?? id.ToString(), report, dnsOnly: settings.AutoConnectWarp);
             if (winner is null)
             {
-                ShowResults();
+                if (action == Operation.Enable)
+                    Notify("Подходящих DNS нет. Результаты доступны в главном окне.", ToolTipIcon.Warning);
                 return;
             }
 
             if (settings.AutoConnectWarp)
             {
-                ShowResults();
                 if (action == Operation.Check)
                     await CheckWithWarpAsync(report, lifetime.Token);
                 else
@@ -183,7 +181,10 @@ internal sealed class TrayApplication : ApplicationContext
         catch (Exception error)
         {
             results.SetNote(error.Message);
-            MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (action == Operation.Enable)
+                Notify("Не удалось подключиться. Подробности доступны в главном окне.", ToolTipIcon.Warning);
+            else
+                MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -496,8 +497,8 @@ internal sealed class TrayApplication : ApplicationContext
         results.UpdateActions(canCheck, idle, operation is not null && !writing);
     }
 
-    private void Notify(string message) =>
-        icon.ShowBalloonTip(4000, "DnsSwitcher", message, ToolTipIcon.Info);
+    private void Notify(string message, ToolTipIcon kind = ToolTipIcon.Info) =>
+        icon.ShowBalloonTip(4000, "DnsSwitcher", message, kind);
 
     private void ShowResults()
     {
