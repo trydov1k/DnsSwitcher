@@ -8,30 +8,37 @@ public static class LocalFiles
     private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     public static string UserDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DnsSwitcher");
-    public static string DnsPath => Path.Combine(UserDirectory, "dns.config");
-    public static string SitesPath => Path.Combine(UserDirectory, "servicesToUnblock.config");
+    private const string DnsFileName = "dns.config";
+    private const string SitesFileName = "servicesToUnblock.config";
+    private const string SettingsFileName = "settings.json";
 
-    private static string SettingsPath => Path.Combine(UserDirectory, "settings.json");
+    public static string DnsPath => Path.Combine(UserDirectory, DnsFileName);
+    public static string SitesPath => Path.Combine(UserDirectory, SitesFileName);
 
-    public static UserSettings LoadSettings() => File.Exists(SettingsPath)
-        ? JsonSerializer.Deserialize<UserSettings>(ReadText(SettingsPath)) ?? new()
-        : new();
+    public static void SaveSettings(UserSettings settings) =>
+        Save(Path.Combine(UserDirectory, SettingsFileName), JsonSerializer.Serialize(settings));
 
-    public static void SaveSettings(UserSettings settings) => Save(SettingsPath, JsonSerializer.Serialize(settings));
+    public static UserSettings Initialize() => Initialize(UserDirectory);
 
-    public static UserSettings Initialize()
+    internal static UserSettings Initialize(string userDirectory)
     {
-        var settings = LoadSettings();
+        var settingsPath = Path.Combine(userDirectory, SettingsFileName);
+        var settings = File.Exists(settingsPath)
+            ? JsonSerializer.Deserialize<UserSettings>(ReadText(settingsPath)) ?? new()
+            : new();
         if (settings.Initialized)
             return settings;
 
-        Directory.CreateDirectory(UserDirectory);
-        if (!File.Exists(DnsPath))
-            Save(DnsPath, "// geohide.ru\n37.221.93.141 https://geohide.ru/dns-query\n45.13.237.213 null\n\n// Dagamy DNS\n48.102.213.179 null\n");
-        if (!File.Exists(SitesPath))
-            Save(SitesPath, "chatgpt.com\n");
+        Directory.CreateDirectory(userDirectory);
+        foreach (var fileName in new[] { DnsFileName, SitesFileName })
+        {
+            var path = Path.Combine(userDirectory, fileName);
+            if (!File.Exists(path))
+                Save(path, ReadText(Path.Combine(AppContext.BaseDirectory, "defaults", fileName)));
+        }
+
         settings = settings with { Initialized = true };
-        SaveSettings(settings);
+        Save(settingsPath, JsonSerializer.Serialize(settings));
         return settings;
     }
 

@@ -13,6 +13,45 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(JsonSerializer.Deserialize<UserSettings>("""{"AutoConnectWarp":false,"UseDoh":false}""")?.AutoConnectWarp == false,
             "A saved opt-out stays off");
     })),
+    ("First launch uses the bundled defaults and preserves user configurations", () => Check(() =>
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var defaults = Path.Combine(AppContext.BaseDirectory, "defaults");
+        var dnsDefault = LocalFiles.ReadText(Path.Combine(defaults, "dns.config"));
+        var sitesDefault = LocalFiles.ReadText(Path.Combine(defaults, "servicesToUnblock.config"));
+        Configuration.ReadResolvers(dnsDefault);
+        Configuration.ReadDomains(sitesDefault);
+
+        try
+        {
+            var fresh = Path.Combine(directory, "fresh");
+            Assert(LocalFiles.Initialize(fresh).Initialized, "A first launch finishes initialization");
+            Assert(LocalFiles.ReadText(Path.Combine(fresh, "dns.config")) == dnsDefault &&
+                LocalFiles.ReadText(Path.Combine(fresh, "servicesToUnblock.config")) == sitesDefault,
+                "Both user configs come from the bundled defaults");
+
+            var custom = Path.Combine(directory, "custom");
+            Directory.CreateDirectory(custom);
+            var dnsPath = Path.Combine(custom, "dns.config");
+            var sitesPath = Path.Combine(custom, "servicesToUnblock.config");
+            const string customDns = "192.0.2.1 null";
+            LocalFiles.Save(dnsPath, customDns);
+            LocalFiles.Initialize(custom);
+            Assert(LocalFiles.ReadText(dnsPath) == customDns && LocalFiles.ReadText(sitesPath) == sitesDefault,
+                "Only the missing config is seeded");
+
+            const string customSites = "example.org";
+            LocalFiles.Save(sitesPath, customSites);
+            LocalFiles.Initialize(custom);
+            Assert(LocalFiles.ReadText(dnsPath) == customDns && LocalFiles.ReadText(sitesPath) == customSites,
+                "Later launches keep both user configs");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    })),
     ("Configuration keeps resolver order and parses DoH", () => Check(() =>
     {
         var servers = Configuration.ReadResolvers("// Group\n192.0.2.1 https://dns.example/dns-query\n192.0.2.2\n192.0.2.2 null");
