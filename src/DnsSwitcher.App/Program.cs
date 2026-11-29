@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 using DnsSwitcher.Core;
@@ -363,45 +362,16 @@ internal sealed class TrayApplication : ApplicationContext
     {
         writing = true;
         UpdateControls();
-        var launch = AdminLaunch();
-        launch.ArgumentList.Add(command);
-        foreach (var argument in arguments)
-            launch.ArgumentList.Add(argument);
-
-        using var child = StartAdmin(launch);
-        await child.WaitForExitAsync();
-        if (child.ExitCode != 0)
-            throw new InvalidOperationException(AdminError(child.ExitCode));
-    }
-
-    internal static ProcessStartInfo AdminLaunch() =>
-        new(Path.Combine(AppContext.BaseDirectory, "DnsSwitcher.Admin.exe"))
-        {
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = AppContext.BaseDirectory
-        };
-
-    internal static Process StartAdmin(ProcessStartInfo launch)
-    {
-        try
-        {
-            return Process.Start(launch) ?? throw new InvalidOperationException("Команда DNS не запущена.");
-        }
-        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
-        {
-            throw new InvalidOperationException("Запрос на повышение прав отклонён.", error);
-        }
+        await DnsTrialSession.ApplyAsync([command, ..arguments]);
     }
 
     internal static string AdminError(int status) => status switch
     {
         3 => "Windows не применила запрошенный режим DNS. Предыдущие настройки восстановлены.",
         4 => "Подключение или настройка DNS изменились. Повторите замер.",
-        5 => "Для настройки DNS требуются права администратора.",
+        5 => "Служба DnsSwitcher отклонила запрос приложения.",
         6 => "Другая операция DNS ещё выполняется.",
-        7 => "Не удалось подтвердить восстановление настроек DNS. Повторите операцию с повышением прав.",
+        7 => "Не удалось подтвердить восстановление настроек DNS. Повторите операцию.",
         8 => "Сначала выключите DNS, назначенный приложением на прежнем адаптере.",
         9 => "Настройки DNS изменены извне. Текущая конфигурация сохранена.",
         _ => "Не удалось изменить настройки DNS."

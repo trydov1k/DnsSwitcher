@@ -53,6 +53,24 @@ jobs:
             throw "The administrative companion is missing."
           }
 
+          $service = Get-Service -Name DnsSwitcher
+          if ($service.Status -ne 'Running') { throw "The DNS service did not start." }
+          $rights = [IO.Pipes.PipeAccessRights]'ReadWrite, Synchronize, ReadPermissions'
+          $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'DnsSwitcher.DnsService.v1', $rights,
+            [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification,
+            [IO.HandleInheritability]::None)
+          try {
+            $pipe.Connect(5000)
+            $reader = [IO.StreamReader]::new($pipe)
+            $reply = $reader.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(5)).GetAwaiter().GetResult()
+            if ($reply -ne '5') {
+              throw "The DNS service accepted a request from an unrelated executable."
+            }
+          } finally {
+            $pipe.Dispose()
+          }
+          $service.Dispose()
+
           $appIcon = Join-Path $install 'DnsSwitcher.ico'
           $sourceIcon = 'src/DnsSwitcher.App/Assets/dns-on.ico'
           if (!(Test-Path $appIcon) -or ((Get-FileHash $appIcon).Hash -ne (Get-FileHash $sourceIcon).Hash)) {
@@ -75,6 +93,7 @@ jobs:
           if ($result.ExitCode -ne 0) { throw "Uninstallation failed: $($result.ExitCode)" }
           if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or
               (Test-Path $appIcon) -or (Test-Path $shortcutPath) -or (Test-Path $uninstall) -or
+              (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\DnsSwitcher') -or
               ((Test-Path $run) -and ($null -ne (Get-Item $run).GetValue('DnsSwitcher')))) {
             throw "The uninstaller left application files, settings or an autostart entry."
           }

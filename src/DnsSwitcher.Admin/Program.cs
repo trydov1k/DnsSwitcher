@@ -1,23 +1,40 @@
 using System.ComponentModel;
-using System.IO.Pipes;
-using System.Text;
 using System.Runtime.Versioning;
 using System.Text.Json;
-using System.Security.AccessControl;
 using System.Security.Principal;
+using System.ServiceProcess;
+using DnsSwitcher.Admin;
 using DnsSwitcher.Core;
 using DnsSwitcher.Infrastructure;
 
 return OperatingSystem.IsWindows() ? Run(args) : 1;
 
 [SupportedOSPlatform("windows")]
-static int Run(string[] args)
+static int Run(string[] args, StreamReader? reader = null, StreamWriter? writer = null,
+    CancellationToken cancellation = default)
 {
     try
     {
+        if (args is ["service"])
+        {
+            using var service = new DnsService((command, input, output, token) => Run(command, input, output, token))
+            {
+                ServiceName = TrialPipe.ServiceName
+            };
+            ServiceBase.Run(service);
+            return 0;
+        }
+
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             return 5;
+
+        if (args is ["install-service"])
+            return ServiceInstallation.Install();
+        if (args is ["stop-service"])
+            return ServiceInstallation.Stop();
+        if (args is ["remove-service"])
+            return ServiceInstallation.Remove(() => Run(["uninstall"]));
 
         using var operationLock = new Mutex(false, @"Global\DnsSwitcher.DnsWrite");
         try
@@ -31,7 +48,7 @@ static int Run(string[] args)
 
         try
         {
-            return Execute(args);
+            return Execute(args, reader, writer, cancellation);
         }
         finally
         {
@@ -47,7 +64,7 @@ static int Run(string[] args)
 }
 
 [SupportedOSPlatform("windows")]
-static int Execute(string[] args)
+static int Execute(string[] args, StreamReader? reader, StreamWriter? writer, CancellationToken cancellation)
 {
     var journal = SwitchJournal.Read();
     if (journal.Pending is { } pending)
@@ -65,10 +82,9 @@ static int Execute(string[] args)
         journal = SwitchJournal.Read();
     }
 
-    if (args is ["trial", var adapter, var fingerprintArg, var pipeKey, var peer, var userSid] &&
-        Guid.TryParse(adapter, out var trialAdapter) && Guid.TryParse(pipeKey, out var key) &&
-        int.TryParse(peer, out var processId) && processId > 0)
-        return RunTrial(journal, trialAdapter, fingerprintArg, key, processId, userSid);
+    if (args is ["trial", var adapter, var fingerprintArg] && Guid.TryParse(adapter, out var trialAdapter) &&
+        reader is not null && writer is not null)
+        return RunTrial(journal, trialAdapter, fingerprintArg, reader, writer, cancellation);
 
     if (args is ["uninstall"])
     {
@@ -169,46 +185,25 @@ static bool Recover(PendingChange pending)
 }
 
 [SupportedOSPlatform("windows")]
-static int RunTrial(SwitchJournal initial, Guid adapter, string fingerprint, Guid key, int peer, string owner)
+static int RunTrial(SwitchJournal initial, Guid adapter, string fingerprint, StreamReader reader,
+    StreamWriter writer, CancellationToken cancellation)
 {
-    var access = new PipeSecurity();
-    var applicationUser = new SecurityIdentifier(owner);
-    access.AddAccessRule(new PipeAccessRule(applicationUser, PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize,
-        AccessControlType.Allow));
-    using var identity = WindowsIdentity.GetCurrent();
-    if (identity.User is not { } administrator)
-        return 5;
-    access.AddAccessRule(new PipeAccessRule(administrator, PipeAccessRights.FullControl, AccessControlType.Allow));
-
-    using var pipe = NamedPipeServerStreamAcl.Create(TrialPipe.Name(key), PipeDirection.InOut, 1,
-        PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, access);
-    using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-    using var connection = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-    connection.CancelAfter(TimeSpan.FromSeconds(15));
-    pipe.WaitForConnectionAsync(connection.Token).GetAwaiter().GetResult();
-    TrialPipe.VerifyClient(pipe, peer);
-    using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-    using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+    using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+    lifetime.CancelAfter(TimeSpan.FromMinutes(30));
     if (initial.Applied is { } prior && prior.Adapter != adapter &&
         NetworkBinding.List().Any(item => item.Id == prior.Adapter) &&
         WindowsDns.Read(prior.Adapter).Matches(prior.State))
-    {
-        writer.WriteLine(8);
         return 8;
-    }
 
     var binding = NetworkBinding.Capture(adapter);
     if (!string.Equals(binding.Fingerprint, fingerprint, StringComparison.Ordinal))
-    {
-        writer.WriteLine(4);
         return 4;
-    }
 
     (initial with { Trial = new TrialChange(adapter, WindowsDns.Read(adapter), initial.Applied) }).Write();
     try
     {
         writer.WriteLine(0);
-        while (reader.ReadLineAsync(lifetime.Token).AsTask().GetAwaiter().GetResult() is { } line)
+        while (TrialPipe.ReadRequestAsync(reader, lifetime.Token).GetAwaiter().GetResult() is { } line)
         {
             var journal = SwitchJournal.Read();
             var trial = journal.Trial!;
@@ -216,14 +211,11 @@ static int RunTrial(SwitchJournal initial, Guid adapter, string fingerprint, Gui
             switch (command)
             {
                 case { Action: "cancel" }:
-                    var rollback = RevertTrial(journal);
-                    writer.WriteLine(rollback);
-                    return rollback;
+                    return RevertTrial(journal);
                 case { Action: "commit" } when trial.LastCandidate is { } last:
                     if (binding.IsCurrent() && WindowsDns.Read(adapter).Matches(last))
                     {
                         (journal with { Trial = null }).Write();
-                        writer.WriteLine(0);
                         return 0;
                     }
 

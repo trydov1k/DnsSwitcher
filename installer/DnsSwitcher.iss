@@ -32,6 +32,10 @@ UninstallDisplayIcon={app}\DnsSwitcher.ico,0
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+russian.ConfirmUninstall=Удалить %1, включая списки DNS, сайтов и настройки?
+english.ConfirmUninstall=Remove %1, including its DNS and site lists and settings?
+
 [CustomMessages]
 russian.LaunchDnsSwitcher=Запустить DnsSwitcher
 english.LaunchDnsSwitcher=Launch DnsSwitcher
@@ -69,35 +73,44 @@ begin
   Result := not ExistingInstall;
 end;
 
-function InitializeUninstall(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
-  Result := False;
-  if not UninstallSilent then
-    if MsgBox('DnsSwitcher will remove its DNS and site lists and all application settings. Continue?',
-              mbConfirmation, MB_YESNO) <> IDYES then
-      Exit;
+  Result := '';
+  if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\DnsSwitcher') then
+    if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'stop-service', ExpandConstant('{app}'),
+                SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      Result := 'Unable to stop the DnsSwitcher service for the update.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'install-service', ExpandConstant('{app}'),
+              SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    RaiseException('Unable to install or start the DnsSwitcher service.');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if CurUninstallStep <> usAppMutexCheck then
+    Exit;
 
   if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM DnsSwitcher.App.exe /F', '',
               SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-  begin
-    MsgBox('Unable to stop DnsSwitcher. Close it from the notification area and try again.', mbError, MB_OK);
-    Exit;
-  end;
+    RaiseException('Unable to stop DnsSwitcher. Close it from the notification area and try again.');
 
-  if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'uninstall', ExpandConstant('{app}'),
+  if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'remove-service', ExpandConstant('{app}'),
               SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-  begin
-    MsgBox('Unable to start the DNS cleanup operation. DnsSwitcher is still installed.', mbError, MB_OK);
-    Exit;
-  end;
+    RaiseException('Unable to start the DNS cleanup operation. DnsSwitcher is still installed.');
 
   if ResultCode <> 0 then
-  begin
-    MsgBox(Format('DNS cleanup failed (code %d). DnsSwitcher is still installed. Try again after checking the adapter and closing any active DNS operation.', [ResultCode]), mbError, MB_OK);
-    Exit;
-  end;
-
-  Result := True;
+    RaiseException(Format('DNS cleanup failed (code %d). DnsSwitcher is still installed.', [ResultCode]));
 end;
