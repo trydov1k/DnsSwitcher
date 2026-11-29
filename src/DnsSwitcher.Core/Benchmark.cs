@@ -41,7 +41,7 @@ public interface INetworkProbe
 public sealed class Benchmark(INetworkProbe probe)
 {
     public async Task<ResolverResult[]> RunAsync(Resolver[] resolvers, string[] domains, bool useDoh,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool dnsOnly = false)
     {
         var results = new ResolverResult[resolvers.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, resolvers.Length), new ParallelOptions
@@ -61,7 +61,7 @@ public sealed class Benchmark(INetworkProbe probe)
 
                 var addresses = attempts.SelectMany(attempt => attempt.Addresses).Distinct().ToArray();
                 var error = addresses.Length == 0 ? "Нет IPv4-ответа DNS."
-                    : await probe.CheckSiteAsync(resolver, template, domain, addresses, token);
+                    : dnsOnly ? null : await probe.CheckSiteAsync(resolver, template, domain, addresses, token);
                 sites.Add(new(domain, attempts, error));
             }
 

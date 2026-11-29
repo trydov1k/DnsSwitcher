@@ -8,7 +8,7 @@ using DnsSwitcher.Core;
 
 namespace DnsSwitcher.Infrastructure;
 
-public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
+public sealed class NetworkProbe(NetworkBinding? binding = null) : INetworkProbe
 {
     private const string DnsMediaType = "application/dns-message";
 
@@ -54,6 +54,14 @@ public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
                 if (!visited.Add(url))
                     return "HTTPS: цикл перенаправлений.";
 
+                if (addresses.Count == 0)
+                {
+                    var lookup = await ResolveAsync(resolver, template, url.IdnHost.TrimEnd('.'), timeout.Token);
+                    if (!lookup.Succeeded)
+                        return $"HTTPS: {url.IdnHost}: {lookup.Error}";
+                    addresses = lookup.Addresses;
+                }
+
                 Uri? next = null;
                 var failure = "HTTPS: нет доступных IPv4-адресов.";
                 foreach (var address in addresses)
@@ -89,12 +97,7 @@ public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
                     next.UserInfo.Length != 0)
                     return "HTTPS: перенаправление должно вести на доменное имя по HTTPS.";
                 if (!string.Equals(url.IdnHost, next.IdnHost, StringComparison.OrdinalIgnoreCase))
-                {
-                    var lookup = await ResolveAsync(resolver, template, next.IdnHost.TrimEnd('.'), timeout.Token);
-                    if (!lookup.Succeeded)
-                        return $"HTTPS: {next.IdnHost}: {lookup.Error}";
-                    addresses = lookup.Addresses;
-                }
+                    addresses = [];
                 url = next;
             }
         }
@@ -109,7 +112,7 @@ public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
     private async Task<byte[]> ClassicDnsAsync(IPAddress address, byte[] query, ushort id,
         CancellationToken cancellation)
     {
-        using var udp = binding.Open(SocketType.Dgram, ProtocolType.Udp);
+        using var udp = Open(SocketType.Dgram, ProtocolType.Udp);
         var endpoint = new IPEndPoint(address, 53);
         await udp.ConnectAsync(endpoint, cancellation);
         await udp.SendAsync(query, SocketFlags.None, cancellation);
@@ -119,7 +122,7 @@ public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
         if (!DnsMessage.IsTruncated(answer, id))
             return answer;
 
-        using var tcp = binding.Open(SocketType.Stream, ProtocolType.Tcp);
+        using var tcp = Open(SocketType.Stream, ProtocolType.Tcp);
         await tcp.ConnectAsync(endpoint, cancellation);
         using var stream = new NetworkStream(tcp, ownsSocket: false);
         var length = new byte[2];
@@ -152,6 +155,9 @@ public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
         return buffer[..count];
     }
 
+    private Socket Open(SocketType type, ProtocolType protocol) =>
+        binding?.Open(type, protocol) ?? new Socket(AddressFamily.InterNetwork, type, protocol);
+
     private HttpClient Client(IPAddress address)
     {
         var handler = new SocketsHttpHandler
@@ -161,7 +167,7 @@ public sealed class NetworkProbe(NetworkBinding binding) : INetworkProbe
             UseProxy = false,
             ConnectCallback = async (context, token) =>
             {
-                var socket = binding.Open(SocketType.Stream, ProtocolType.Tcp);
+                var socket = Open(SocketType.Stream, ProtocolType.Tcp);
                 try
                 {
                     await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), token);

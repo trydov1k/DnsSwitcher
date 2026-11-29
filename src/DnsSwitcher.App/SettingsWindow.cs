@@ -6,7 +6,7 @@ namespace DnsSwitcher.App;
 
 internal sealed class SettingsWindow : Form
 {
-    public SettingsWindow(UserSettings settings, Action<Guid, bool, bool> savePreferences)
+    public SettingsWindow(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences)
     {
         Text = "DnsSwitcher — настройки";
         MinimumSize = new(615, 405);
@@ -19,7 +19,7 @@ internal sealed class SettingsWindow : Form
         Controls.Add(tabs);
     }
 
-    private static TabPage General(UserSettings settings, Action<Guid, bool, bool> savePreferences)
+    private static TabPage General(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences)
     {
         var page = new TabPage("Основные");
         var layout = new FlowLayoutPanel
@@ -29,6 +29,10 @@ internal sealed class SettingsWindow : Form
         var adapter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 430 };
         var auto = new CheckBox { Text = "Запускать при входе в Windows", AutoSize = true };
         var doh = new CheckBox { Text = "Использовать DNS по протоколу HTTPS", AutoSize = true };
+        var warp = new CheckBox
+        {
+            Text = "Автоматически подключать WARP", AutoSize = true, Checked = settings.AutoConnectWarp
+        };
         var save = new Button { Text = "Сохранить", AutoSize = true, Margin = new(0, 12, 4, 4) };
 
         adapter.Items.AddRange(NetworkBinding.List());
@@ -44,7 +48,7 @@ internal sealed class SettingsWindow : Form
 
             try
             {
-                savePreferences(item.Id, doh.Checked, auto.Checked);
+                savePreferences(item.Id, doh.Checked, auto.Checked, warp.Checked);
                 MessageBox.Show("Настройки сохранены.", "DnsSwitcher");
             }
             catch (Exception error)
@@ -52,7 +56,7 @@ internal sealed class SettingsWindow : Form
                 MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
-        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, doh, save]);
+        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, doh, warp, save]);
         page.Controls.Add(layout);
         return page;
     }

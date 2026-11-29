@@ -48,6 +48,33 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(!report[^1].Eligible && report[^1].Sites.Last().Error == "HTTPS: HTTP 403.", "Required site gate");
         Assert(probe.DohCalls == 6, "Only the configured resolver uses DoH");
     }),
+    ("WARP ranking defers HTTPS and tries eligible DNS candidates in order", async () =>
+    {
+        var configs = Configuration.ReadResolvers("192.0.2.4\n192.0.2.1\n192.0.2.2");
+        var probe = new ControlledProbe();
+        var report = await new Benchmark(probe).RunAsync(configs, ["chatgpt.com", "example.org"],
+            false, default, dnsOnly: true);
+        Assert(probe.HttpsCalls == 0 && report.All(candidate => candidate.Eligible),
+            "A failed site without WARP cannot eliminate a candidate");
+
+        var tried = new List<string>();
+        var winner = await CandidateSelection.TryInRankOrderAsync(report, (candidate, _) =>
+        {
+            var address = candidate.Resolver.Address.ToString();
+            tried.Add(address);
+            return Task.FromResult(address == "192.0.2.1");
+        }, default);
+        Assert(tried.SequenceEqual(["192.0.2.4", "192.0.2.1"]) &&
+            winner?.Resolver.Address.ToString() == "192.0.2.1", "The first passing candidate wins");
+        Assert(await CandidateSelection.TryInRankOrderAsync(report,
+            (_, _) => Task.FromResult(false), default) is null, "A full failure must have no winner");
+    }),
+    ("WARP status waits for a connected state", () => Check(() =>
+    {
+        Assert(WarpClient.IsConnected("Status update: Connected\r\n"), "Connected CLI status");
+        Assert(!WarpClient.IsConnected("Status update: Connecting\r\n"), "Connecting is not ready");
+        Assert(!WarpClient.IsConnected("Status update: Disconnected\r\n"), "Disconnected is not ready");
+    })),
     ("Unencrypted and encrypted Windows DNS states are distinct", () => Check(() =>
     {
         var classic = DnsState.Manual("192.0.2.1", null);
@@ -86,7 +113,9 @@ internal sealed class ControlledProbe : INetworkProbe
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(IPAddress, string), int> counts = new();
     private int dohCalls;
+    private int httpsCalls;
     public int DohCalls => dohCalls;
+    public int HttpsCalls => httpsCalls;
 
     public Task<DnsAttempt> ResolveAsync(Resolver resolver, Uri? template, string domain, CancellationToken cancellation)
     {
@@ -101,6 +130,9 @@ internal sealed class ControlledProbe : INetworkProbe
     }
 
     public Task<string?> CheckSiteAsync(Resolver resolver, Uri? template, string domain,
-        IReadOnlyList<IPAddress> addresses, CancellationToken cancellation) =>
-        Task.FromResult(resolver.Address.GetAddressBytes()[3] == 4 && domain == "example.org" ? "HTTPS: HTTP 403." : null);
+        IReadOnlyList<IPAddress> addresses, CancellationToken cancellation)
+    {
+        Interlocked.Increment(ref httpsCalls);
+        return Task.FromResult(resolver.Address.GetAddressBytes()[3] == 4 && domain == "example.org" ? "HTTPS: HTTP 403." : null);
+    }
 }

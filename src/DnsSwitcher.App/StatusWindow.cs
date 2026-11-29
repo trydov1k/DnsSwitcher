@@ -16,6 +16,9 @@ internal sealed class StatusWindow : Form
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical
     };
 
+    private readonly Dictionary<(int Position, string Domain), string?> warpResults = [];
+    private bool dnsOnly;
+
     public StatusWindow()
     {
         Text = "DnsSwitcher — результаты";
@@ -50,8 +53,10 @@ internal sealed class StatusWindow : Form
 
     public void SetNote(string text) => note.Text = text;
 
-    public void LoadReport(string adapter, ResolverResult[] report)
+    public void LoadReport(string adapter, ResolverResult[] report, bool dnsOnly = false)
     {
+        this.dnsOnly = dnsOnly;
+        warpResults.Clear();
         grid.Rows.Clear();
         var winner = report.FirstOrDefault(result => result.Eligible);
         foreach (var result in report)
@@ -59,11 +64,30 @@ internal sealed class StatusWindow : Form
             var index = grid.Rows.Add(result.Resolver.Address.ToString(), result.Resolver.Group,
                 result.Template is null ? "DNS" : "DoH", $"{result.Successful}/{result.Attempts}",
                 double.IsFinite(result.Median) ? result.Median.ToString("0.0") : "—",
-                result == winner ? "Победитель" : result.Eligible ? "Подходит" : "Не подходит");
+                !result.Eligible ? "Не подходит" : dnsOnly ? "DNS отвечает" : result == winner ? "Победитель" : "Подходит");
             grid.Rows[index].Tag = result;
         }
-        SetNote(winner is null ? $"{adapter} · подходящих DNS нет" : $"{adapter} · лучший DNS: {winner.Resolver.Address}");
+        SetNote(winner is null ? $"{adapter} · подходящих DNS нет"
+            : dnsOnly ? $"{adapter} · рейтинг DNS перед проверкой с WARP" : $"{adapter} · лучший DNS: {winner.Resolver.Address}");
         ShowDetails();
+    }
+
+    public void RecordWarpResult(ResolverResult resolver, string domain, string? error)
+    {
+        warpResults[(resolver.Position, domain)] = error;
+        ShowDetails();
+    }
+
+    public void MarkWarpCandidate(ResolverResult resolver, bool passed)
+    {
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            if (row.Tag is ResolverResult candidate && candidate.Position == resolver.Position)
+            {
+                row.Cells["role"].Value = passed ? "Прошёл с WARP" : "Сбой с WARP";
+                break;
+            }
+        }
     }
 
     private void ShowDetails()
@@ -74,8 +98,14 @@ internal sealed class StatusWindow : Form
             return;
         }
 
-        details.Lines = result.Sites.SelectMany(site => new[] { $"{site.Domain} — {site.Error ?? "HTTPS доступен"}" }
+        details.Lines = result.Sites.SelectMany(site => new[] { $"{site.Domain} — {Describe(result, site)}" }
             .Concat(site.Attempts.Where(attempt => attempt.Error is not null).Select(attempt => $"  {attempt.Error}")))
             .ToArray();
+    }
+    private string Describe(ResolverResult resolver, SiteResult site)
+    {
+        if (warpResults.TryGetValue((resolver.Position, site.Domain), out var result))
+            return result ?? "HTTPS доступен с WARP";
+        return site.Error ?? (dnsOnly ? "DNS отвечает, WARP ещё не проверен" : "HTTPS доступен");
     }
 }

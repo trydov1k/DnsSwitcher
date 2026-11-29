@@ -131,7 +131,7 @@ internal sealed class TrayApplication : ApplicationContext
             try
             {
                 report = await new Benchmark(new NetworkProbe(network))
-                    .RunAsync(resolvers, domains, settings.UseDoh, disconnected.Token);
+                    .RunAsync(resolvers, domains, settings.UseDoh, disconnected.Token, dnsOnly: settings.AutoConnectWarp);
             }
             catch (OperationCanceledException) when (!lifetime.IsCancellationRequested && disconnected.IsCancellationRequested)
             {
@@ -148,10 +148,17 @@ internal sealed class TrayApplication : ApplicationContext
                 throw new InvalidOperationException("Подключение изменилось. Повторите замер.");
 
             var winner = report.FirstOrDefault(item => item.Eligible);
-            results.LoadReport(adapterName ?? id.ToString(), report);
+            results.LoadReport(adapterName ?? id.ToString(), report, dnsOnly: settings.AutoConnectWarp);
             if (action == Operation.Check || winner is null)
             {
                 ShowResults();
+                return;
+            }
+
+            if (settings.AutoConnectWarp)
+            {
+                ShowResults();
+                await EnableWithWarpAsync(network, report, lifetime.Token);
                 return;
             }
 
@@ -179,45 +186,127 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
+    private async Task EnableWithWarpAsync(NetworkBinding network, ResolverResult[] report, CancellationToken cancellation)
+    {
+        var warp = new WarpClient();
+        await warp.VerifyModeAsync(cancellation);
+        await using var trial = await DnsTrialSession.StartAsync(network, cancellation);
+        var connected = false;
+        var throughWindows = new NetworkProbe();
+
+        ResolverResult? winner;
+        try
+        {
+            winner = await CandidateSelection.TryInRankOrderAsync(report, async (candidate, token) =>
+            {
+                var address = candidate.Resolver.Address;
+                results.SetNote($"Назначаем для проверки DNS {address}…");
+                await trial.ApplyAsync(candidate);
+                token.ThrowIfCancellationRequested();
+                if (!connected)
+                {
+                    results.SetNote("Ожидаем подключения Cloudflare WARP…");
+                    await warp.EnsureConnectedAsync(token);
+                    connected = true;
+                }
+                else if (!await warp.IsConnectedAsync(token))
+                {
+                    throw new InvalidOperationException("WARP отключился во время проверки.");
+                }
+
+                var available = true;
+                foreach (var site in candidate.Sites)
+                {
+                    results.SetNote($"DNS {address} · проверяем {site.Domain} с WARP…");
+                    var error = await throughWindows.CheckSiteAsync(candidate.Resolver, candidate.Template, site.Domain, [], token);
+                    results.RecordWarpResult(candidate, site.Domain, error);
+                    available &= error is null;
+                }
+
+                if (!await warp.IsConnectedAsync(token))
+                    throw new InvalidOperationException("WARP отключился во время проверки.");
+                results.MarkWarpCandidate(candidate, available);
+                return available;
+            }, cancellation);
+
+            cancellation.ThrowIfCancellationRequested();
+        }
+        catch (Exception error)
+        {
+            try
+            {
+                await trial.RevertAsync();
+            }
+            catch (Exception rollbackError)
+            {
+                throw new InvalidOperationException($"{error.Message} Восстановление DNS не подтверждено: {rollbackError.Message}", error);
+            }
+
+            throw;
+        }
+
+        if (winner is null)
+        {
+            await trial.RevertAsync();
+            const string message = "С WARP ни один DNS не прошёл проверку всех доменов. Предыдущие настройки DNS восстановлены.";
+            results.SetNote(message);
+            Notify(message);
+            return;
+        }
+
+        await trial.KeepAsync();
+        var success = $"Назначен DNS {winner.Resolver.Address}. Все домены прошли проверку с WARP.";
+        results.SetNote(success);
+        Notify(success);
+    }
+
     private async Task ApplyAsync(string command, string[] arguments)
     {
         writing = true;
         UpdateMenu();
-        var launch = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "DnsSwitcher.Admin.exe"))
+        var launch = AdminLaunch();
+        launch.ArgumentList.Add(command);
+        foreach (var argument in arguments)
+            launch.ArgumentList.Add(argument);
+
+        using var child = StartAdmin(launch);
+        await child.WaitForExitAsync();
+        if (child.ExitCode != 0)
+            throw new InvalidOperationException(AdminError(child.ExitCode));
+    }
+
+    internal static ProcessStartInfo AdminLaunch() =>
+        new(Path.Combine(AppContext.BaseDirectory, "DnsSwitcher.Admin.exe"))
         {
             UseShellExecute = true,
             Verb = "runas",
             WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = AppContext.BaseDirectory
         };
-        launch.ArgumentList.Add(command);
-        foreach (var argument in arguments)
-            launch.ArgumentList.Add(argument);
 
+    internal static Process StartAdmin(ProcessStartInfo launch)
+    {
         try
         {
-            using var child = Process.Start(launch) ?? throw new InvalidOperationException("Команда DNS не запущена.");
-            await child.WaitForExitAsync();
-            if (child.ExitCode != 0)
-            {
-                var message = child.ExitCode switch
-                {
-                    3 => "Windows не применила запрошенный режим DNS. Предыдущие настройки восстановлены.",
-                    4 => "Подключение изменилось. Повторите замер.",
-                    5 => "Для настройки DNS требуются права администратора.",
-                    6 => "Другая операция DNS ещё выполняется.",
-                    7 => "Не удалось подтвердить восстановление настроек DNS. Повторите операцию с повышением прав.",
-                    8 => "Сначала выключите DNS, назначенный приложением на прежнем адаптере.",
-                    _ => "Не удалось изменить настройки DNS."
-                };
-                throw new InvalidOperationException(message);
-            }
+            return Process.Start(launch) ?? throw new InvalidOperationException("Команда DNS не запущена.");
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         {
             throw new InvalidOperationException("Запрос на повышение прав отклонён.", error);
         }
     }
+
+    internal static string AdminError(int status) => status switch
+    {
+        3 => "Windows не применила запрошенный режим DNS. Предыдущие настройки восстановлены.",
+        4 => "Подключение или настройка DNS изменились. Повторите замер.",
+        5 => "Для настройки DNS требуются права администратора.",
+        6 => "Другая операция DNS ещё выполняется.",
+        7 => "Не удалось подтвердить восстановление настроек DNS. Повторите операцию с повышением прав.",
+        8 => "Сначала выключите DNS, назначенный приложением на прежнем адаптере.",
+        9 => "Настройки DNS изменены извне. Текущая конфигурация сохранена.",
+        _ => "Не удалось изменить настройки DNS."
+    };
 
     private void EditSettings()
     {
@@ -234,7 +323,7 @@ internal sealed class TrayApplication : ApplicationContext
         UpdateMenu();
     }
 
-    private void SavePreferences(Guid adapter, bool useDoh, bool autoRun)
+    private void SavePreferences(Guid adapter, bool useDoh, bool autoRun, bool autoConnectWarp)
     {
         if (adapter != settings.AdapterId && SwitchJournal.Read().Applied is { } prior &&
             NetworkBinding.List().Any(item => item.Id == prior.Adapter) &&
@@ -245,7 +334,7 @@ internal sealed class TrayApplication : ApplicationContext
         StartupRegistration.SetEnabled(autoRun);
         try
         {
-            var updated = settings with { AdapterId = adapter, UseDoh = useDoh };
+            var updated = settings with { AdapterId = adapter, UseDoh = useDoh, AutoConnectWarp = autoConnectWarp };
             LocalFiles.SaveSettings(updated);
             settings = updated;
         }
@@ -268,9 +357,9 @@ internal sealed class TrayApplication : ApplicationContext
         try
         {
             var actual = WindowsDns.Read(id);
-            var pending = SwitchJournal.Read().Pending;
+            var journal = SwitchJournal.Read();
             status.Text = $"{adapterName}: {actual.Describe()}" +
-                (pending is null ? "" : " · незавершённое переключение");
+                (journal.Pending is null && journal.Trial is null ? "" : " · незавершённое переключение");
         }
         catch (Exception error)
         {

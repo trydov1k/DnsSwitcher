@@ -69,11 +69,15 @@ public static class LocalFiles
     }
 }
 
-public sealed record UserSettings(Guid? AdapterId = null, bool UseDoh = false, bool Initialized = false);
+public sealed record UserSettings(Guid? AdapterId = null, bool UseDoh = false, bool Initialized = false,
+    bool AutoConnectWarp = false);
 
 public sealed record Assignment(Guid Adapter, DnsState State);
 public sealed record PendingChange(Guid Adapter, DnsState Before, DnsState Requested);
-public sealed record SwitchJournal(Assignment? Applied = null, PendingChange? Pending = null)
+public sealed record TrialChange(Guid Adapter, DnsState Before, Assignment? PreviousAssignment,
+    DnsState? LastCandidate = null);
+public sealed record SwitchJournal(Assignment? Applied = null, PendingChange? Pending = null,
+    TrialChange? Trial = null)
 {
     private static string PathToFile => Path.Combine(AppContext.BaseDirectory, "state", "switch.json");
 
