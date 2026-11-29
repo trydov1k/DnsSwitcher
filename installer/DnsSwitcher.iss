@@ -78,6 +78,12 @@ var
   ResultCode: Integer;
 begin
   Result := '';
+  if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\DnsSwitcher')) <> 0 then
+  begin
+    Result := 'Install DnsSwitcher in its default Program Files directory to protect its DNS service.';
+    Exit;
+  end;
+
   if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\DnsSwitcher') then
     if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'stop-service', ExpandConstant('{app}'),
                 SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
