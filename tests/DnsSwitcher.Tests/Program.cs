@@ -1,0 +1,106 @@
+using System.Net;
+using DnsSwitcher.Core;
+using DnsSwitcher.Infrastructure;
+
+var tests = new (string Name, Func<Task> Run)[]
+{
+    ("Configuration keeps resolver order and parses DoH", () => Check(() =>
+    {
+        var servers = Configuration.ReadResolvers("// Group\n192.0.2.1 https://dns.example/dns-query\n192.0.2.2\n192.0.2.2 null");
+        Assert(servers.Length == 2 && servers[0].Group == "Group", "Resolver order, groups and deduplication");
+        Assert(servers[0].EffectiveTemplate(true)?.Host == "dns.example", "DoH enabled");
+        Assert(servers[0].EffectiveTemplate(false) is null && servers[1].EffectiveTemplate(true) is null, "Plain DNS");
+    })),
+    ("Configuration rejects conflicting or invalid DNS entries", () => Check(() =>
+    {
+        Throws<FormatException>(() => Configuration.ReadResolvers("192.0.2.1 null\n192.0.2.1 https://dns.example/query"));
+        Throws<FormatException>(() => Configuration.ReadResolvers("192.0.2.1 http://dns.example/query"));
+        Throws<FormatException>(() => Configuration.ReadResolvers("2001:db8::1 null"));
+        Throws<FormatException>(() => Configuration.ReadResolvers("// Empty"));
+    })),
+    ("Domains are normalized and validated", () => Check(() =>
+    {
+        var sites = Configuration.ReadDomains("ChatGPT.com\nchatgpt.com.\nпример.рф");
+        Assert(sites.SequenceEqual(["chatgpt.com", "xn--e1afmkfd.xn--p1ai"]), "Normalized domains");
+        Throws<FormatException>(() => Configuration.ReadDomains("https://chatgpt.com/"));
+        Throws<FormatException>(() => Configuration.ReadDomains("example..org"));
+        Throws<FormatException>(() => Configuration.ReadDomains(""));
+    })),
+    ("DNS decoder accepts matching compressed answer and rejects another question", () => Check(() =>
+    {
+        byte[] response = [.. DnsMessage.Query("example.org", 42), 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1];
+        response[2] = 0x81;
+        response[3] = 0x80;
+        response[7] = 1;
+        Assert(DnsMessage.ReadAnswers(response, 42, "EXAMPLE.org").Single().ToString() == "192.0.2.1", "Matching response");
+        Throws<IOException>(() => DnsMessage.ReadAnswers(response, 24, "example.org"));
+        Throws<IOException>(() => DnsMessage.ReadAnswers(response, 42, "other.example"));
+    })),
+    ("Site access outranks DNS speed, then reliability, latency and input order", async () =>
+    {
+        var configs = Configuration.ReadResolvers("192.0.2.5\n192.0.2.3\n192.0.2.2\n192.0.2.1 https://dns.example/query\n192.0.2.4");
+        var probe = new ControlledProbe();
+        var report = await new Benchmark(probe).RunAsync(configs, ["chatgpt.com", "example.org"], true, default);
+        Assert(report.Select(result => result.Resolver.Address.ToString())
+            .SequenceEqual(["192.0.2.5", "192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"]), "Sorted results");
+        Assert(report[0].Successful == 6 && report[0].Median == 15, "Counts and median");
+        Assert(report[3].Successful == 4, "DNS failures count against reliability");
+        Assert(!report[^1].Eligible && report[^1].Sites.Last().Error == "HTTPS: HTTP 403.", "Required site gate");
+        Assert(probe.DohCalls == 6, "Only the configured resolver uses DoH");
+    }),
+    ("Unencrypted and encrypted Windows DNS states are distinct", () => Check(() =>
+    {
+        var classic = DnsState.Manual("192.0.2.1", null);
+        var doh = DnsState.Manual("192.0.2.1", "https://dns.example/query");
+        Assert(classic.Matches(new DnsState(["192.0.2.1"], [])), "Empty DoH properties");
+        Assert(!classic.Matches(doh) && !doh.Matches(DnsState.Automatic), "Mode and address both matter");
+    }))
+};
+
+foreach (var test in tests)
+{
+    await test.Run();
+    Console.WriteLine($"PASS {test.Name}");
+}
+
+static Task Check(Action test)
+{
+    test();
+    return Task.CompletedTask;
+}
+
+static void Assert(bool condition, string message)
+{
+    if (!condition)
+        throw new InvalidOperationException(message);
+}
+
+static void Throws<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+}
+
+internal sealed class ControlledProbe : INetworkProbe
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(IPAddress, string), int> counts = new();
+    private int dohCalls;
+    public int DohCalls => dohCalls;
+
+    public Task<DnsAttempt> ResolveAsync(Resolver resolver, Uri? template, string domain, CancellationToken cancellation)
+    {
+        if (template is not null)
+            Interlocked.Increment(ref dohCalls);
+
+        var calls = counts.AddOrUpdate((resolver.Address, domain), 1, (_, previous) => previous + 1);
+        var tail = resolver.Address.GetAddressBytes()[3];
+        DnsAttempt result = tail == 3 && calls == 1 ? new([], 0, "Timeout")
+            : new([IPAddress.Parse("198.51.100.1")], tail switch { 1 or 5 => 15, 2 => 20, _ => 3 }, null);
+        return Task.FromResult(result);
+    }
+
+    public Task<string?> CheckSiteAsync(Resolver resolver, Uri? template, string domain,
+        IReadOnlyList<IPAddress> addresses, CancellationToken cancellation) =>
+        Task.FromResult(resolver.Address.GetAddressBytes()[3] == 4 && domain == "example.org" ? "HTTPS: HTTP 403." : null);
+}

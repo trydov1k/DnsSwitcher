@@ -1,0 +1,264 @@
+using System.Text;
+using DnsSwitcher.Core;
+using DnsSwitcher.Infrastructure;
+
+namespace DnsSwitcher.App;
+
+internal sealed class SettingsWindow : Form
+{
+    public SettingsWindow(UserSettings settings, Action<Guid, bool, bool> savePreferences)
+    {
+        Text = "DnsSwitcher — настройки";
+        MinimumSize = new(615, 405);
+        Size = new(795, 490);
+        StartPosition = FormStartPosition.CenterScreen;
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        tabs.TabPages.Add(General(settings, savePreferences));
+        tabs.TabPages.Add(new ListEditor(true));
+        tabs.TabPages.Add(new ListEditor(false));
+        Controls.Add(tabs);
+    }
+
+    private static TabPage General(UserSettings settings, Action<Guid, bool, bool> savePreferences)
+    {
+        var page = new TabPage("Основные");
+        var layout = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(16)
+        };
+        var adapter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 430 };
+        var auto = new CheckBox { Text = "Запускать при входе в Windows", AutoSize = true };
+        var doh = new CheckBox { Text = "Использовать DNS по протоколу HTTPS", AutoSize = true };
+        var save = new Button { Text = "Сохранить", AutoSize = true, Margin = new(0, 12, 4, 4) };
+
+        adapter.Items.AddRange(NetworkBinding.List());
+        adapter.SelectedItem = adapter.Items.Cast<Adapter>().FirstOrDefault(item => item.Id == settings.AdapterId);
+        auto.Checked = StartupRegistration.IsEnabled();
+        doh.Checked = settings.UseDoh;
+        save.Enabled = adapter.SelectedItem is Adapter;
+        adapter.SelectedIndexChanged += (_, _) => save.Enabled = adapter.SelectedItem is Adapter;
+        save.Click += (_, _) =>
+        {
+            if (adapter.SelectedItem is not Adapter item)
+                return;
+
+            try
+            {
+                savePreferences(item.Id, doh.Checked, auto.Checked);
+                MessageBox.Show("Настройки сохранены.", "DnsSwitcher");
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, doh, save]);
+        page.Controls.Add(layout);
+        return page;
+    }
+}
+
+internal sealed class ListEditor : TabPage
+{
+    private readonly bool resolvers;
+    private readonly string path;
+    private readonly DataGridView grid = new()
+    {
+        Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false, MultiSelect = false
+    };
+    private readonly TextBox raw = new()
+    {
+        Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, Visible = false, WordWrap = false
+    };
+    private readonly Label note = new() { AutoEllipsis = true, Dock = DockStyle.Top, Height = 32, Padding = new(5) };
+    private readonly FlowLayoutPanel buttons = new()
+    {
+        Dock = DockStyle.Bottom, Height = 42, Padding = new(5), WrapContents = false
+    };
+    private readonly Button add;
+    private readonly Button remove;
+    private readonly Button? up;
+    private readonly Button? down;
+
+    public ListEditor(bool resolvers) : base(resolvers ? "DNS-серверы" : "Проверяемые сайты")
+    {
+        this.resolvers = resolvers;
+        path = resolvers ? LocalFiles.DnsPath : LocalFiles.SitesPath;
+        if (resolvers)
+        {
+            grid.Columns.Add("ip", "IPv4-адрес");
+            grid.Columns.Add("template", "HTTPS-адрес DoH");
+            grid.Columns.Add("group", "Группа");
+            grid.Columns["template"]!.FillWeight = 220;
+        }
+        else
+        {
+            grid.Columns.Add("host", "Домен");
+        }
+        foreach (DataGridViewColumn column in grid.Columns)
+            column.SortMode = DataGridViewColumnSortMode.NotSortable;
+
+        add = Button("Добавить", () =>
+        {
+            var index = grid.Rows.Add();
+            grid.CurrentCell = grid.Rows[index].Cells[0];
+            grid.BeginEdit(true);
+        });
+        remove = Button("Удалить", () =>
+        {
+            if (grid.CurrentRow is { } row)
+                grid.Rows.Remove(row);
+        });
+        if (resolvers)
+        {
+            up = Button("Вверх", () => MoveRow(-1));
+            down = Button("Вниз", () => MoveRow(1));
+        }
+        Button("Сохранить", Save);
+        Button("Отмена", LoadFromFile);
+        Controls.Add(grid);
+        Controls.Add(raw);
+        Controls.Add(note);
+        Controls.Add(buttons);
+        LoadFromFile();
+    }
+
+    private Button Button(string label, Action action)
+    {
+        var button = new Button { Text = label, AutoSize = true };
+        button.Click += (_, _) =>
+        {
+            try { action(); }
+            catch (Exception error)
+            {
+                note.Text = error.Message;
+                MessageBox.Show(error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        buttons.Controls.Add(button);
+        return button;
+    }
+
+    private void LoadFromFile()
+    {
+        string text;
+        try
+        {
+            text = File.Exists(path) ? LocalFiles.ReadText(path) : "";
+        }
+        catch (Exception error)
+        {
+            note.Text = error.Message;
+            return;
+        }
+
+        try
+        {
+            LoadGrid(text);
+            SwitchEditor(false);
+            note.Text = "";
+        }
+        catch (FormatException error)
+        {
+            raw.Text = text;
+            SwitchEditor(true);
+            note.Text = $"Исправьте файл в редакторе. {error.Message}";
+        }
+    }
+
+    private void LoadGrid(string input)
+    {
+        grid.Rows.Clear();
+        if (string.IsNullOrWhiteSpace(input))
+            return;
+
+        if (resolvers)
+        {
+            foreach (var resolver in Configuration.ReadResolvers(input))
+                grid.Rows.Add(resolver.Address.ToString(), resolver.Template?.AbsoluteUri ?? "", resolver.Group);
+        }
+        else
+        {
+            foreach (var name in Configuration.ReadDomains(input))
+                grid.Rows.Add(name);
+        }
+    }
+
+    private void SwitchEditor(bool useRaw)
+    {
+        raw.Visible = useRaw;
+        grid.Visible = !useRaw;
+        add.Enabled = remove.Enabled = !useRaw;
+        if (up is not null)
+            up.Enabled = !useRaw;
+        if (down is not null)
+            down.Enabled = !useRaw;
+    }
+
+    private void Save()
+    {
+        grid.EndEdit();
+        var text = raw.Visible ? raw.Text : FormatGrid();
+        if (resolvers)
+            Configuration.ReadResolvers(text);
+        else
+            Configuration.ReadDomains(text);
+
+        LocalFiles.Save(path, text);
+        LoadGrid(text);
+        SwitchEditor(false);
+        note.Text = "Список сохранён. Изменения вступят в силу при следующем замере.";
+    }
+
+    private string FormatGrid()
+    {
+        var output = new StringBuilder();
+        var lastGroup = "";
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            var value = Cell(row, 0);
+            if (value.Length == 0 || value.Any(char.IsWhiteSpace))
+                throw new FormatException($"Запись {row.Index + 1}: заполните первое поле без пробелов.");
+
+            if (!resolvers)
+            {
+                output.AppendLine(value);
+                continue;
+            }
+
+            var template = Cell(row, 1);
+            var group = Cell(row, 2);
+            if (value.StartsWith("//", StringComparison.Ordinal))
+                throw new FormatException($"Запись {row.Index + 1}: укажите IPv4-адрес.");
+            if (template.Any(char.IsWhiteSpace) || group.Contains('\r') || group.Contains('\n'))
+                throw new FormatException($"Запись {row.Index + 1}: проверьте HTTPS-адрес или название группы.");
+            if (lastGroup != group)
+            {
+                output.Append("// ").AppendLine(group);
+                lastGroup = group;
+            }
+            output.Append(value).Append(' ').AppendLine(template.Length == 0 ? "null" : template);
+        }
+
+        return output.ToString();
+    }
+
+    private void MoveRow(int direction)
+    {
+        grid.EndEdit();
+        if (grid.CurrentRow is not { } row)
+            return;
+        var target = row.Index + direction;
+        if (target < 0 || target >= grid.Rows.Count)
+            return;
+
+        var values = row.Cells.Cast<DataGridViewCell>().Select(cell => cell.Value ?? "").ToArray();
+        grid.Rows.Remove(row);
+        grid.Rows.Insert(target, values);
+        grid.CurrentCell = grid.Rows[target].Cells[0];
+    }
+
+    private static string Cell(DataGridViewRow row, int column) =>
+        Convert.ToString(row.Cells[column].Value)?.Trim() ?? "";
+}
