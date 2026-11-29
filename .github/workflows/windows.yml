@@ -59,7 +59,7 @@ jobs:
           $result = Start-Process (Join-Path $install 'unins000.exe') -ArgumentList $flags -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Uninstallation failed: $($result.ExitCode)" }
           if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or
-              (Get-ItemPropertyValue $run -Name DnsSwitcher -ErrorAction SilentlyContinue)) {
+              ((Test-Path $run) -and ($null -ne (Get-Item $run).GetValue('DnsSwitcher')))) {
             throw "The uninstaller left application files, settings or an autostart entry."
           }
       - uses: actions/upload-artifact@v4
