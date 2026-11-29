@@ -149,7 +149,7 @@ internal sealed class TrayApplication : ApplicationContext
 
             var winner = report.FirstOrDefault(item => item.Eligible);
             results.LoadReport(adapterName ?? id.ToString(), report, dnsOnly: settings.AutoConnectWarp);
-            if (action == Operation.Check || winner is null)
+            if (winner is null)
             {
                 ShowResults();
                 return;
@@ -158,9 +158,15 @@ internal sealed class TrayApplication : ApplicationContext
             if (settings.AutoConnectWarp)
             {
                 ShowResults();
-                await EnableWithWarpAsync(network, report, lifetime.Token);
+                if (action == Operation.Check)
+                    await CheckWithWarpAsync(report, lifetime.Token);
+                else
+                    await EnableWithWarpAsync(network, report, lifetime.Token);
                 return;
             }
+
+            if (action == Operation.Check)
+                return;
 
             await ApplyAsync("apply", [id.ToString(), winner.Resolver.Address.ToString(),
                 winner.Template?.AbsoluteUri ?? "null", network.Fingerprint]);
@@ -186,6 +192,47 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
+    private async Task CheckWithWarpAsync(ResolverResult[] report, CancellationToken cancellation)
+    {
+        var warp = new WarpClient();
+        await warp.VerifyModeAsync(cancellation);
+        await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", cancellation);
+        var probe = new NetworkProbe();
+        var passed = 0;
+        foreach (var candidate in report.Where(candidate => candidate.Eligible))
+        {
+            if (await CheckWarpCandidateAsync(warp, probe, candidate, cancellation))
+                passed++;
+        }
+
+        results.SetNote($"Проверка с WARP завершена. Подходящих DNS: {passed}.");
+    }
+
+    private async Task ConnectWarpAsync(WarpClient warp, string stage, CancellationToken cancellation)
+    {
+        results.SetNote($"{stage}…");
+        await warp.EnsureConnectedAsync(cancellation, status => results.SetNote($"{stage} · {status}"));
+    }
+
+    private async Task<bool> CheckWarpCandidateAsync(WarpClient warp, NetworkProbe probe, ResolverResult candidate,
+        CancellationToken cancellation)
+    {
+        var available = true;
+        foreach (var site in candidate.Sites)
+        {
+            var address = candidate.Resolver.Address;
+            results.SetNote($"DNS {address} · проверяем {site.Domain} с WARP…");
+            var error = await probe.CheckSiteAsync(candidate.Resolver, candidate.Template, site.Domain, [], cancellation);
+            results.RecordWarpResult(candidate, site.Domain, error);
+            available &= error is null;
+        }
+
+        if (!await warp.IsConnectedAsync(cancellation))
+            throw new InvalidOperationException("WARP отключился во время проверки.");
+        results.MarkWarpCandidate(candidate, available);
+        return available;
+    }
+
     private async Task EnableWithWarpAsync(NetworkBinding network, ResolverResult[] report, CancellationToken cancellation)
     {
         var warp = new WarpClient();
@@ -205,8 +252,7 @@ internal sealed class TrayApplication : ApplicationContext
                 token.ThrowIfCancellationRequested();
                 if (!connected)
                 {
-                    results.SetNote("Ожидаем подключения Cloudflare WARP…");
-                    await warp.EnsureConnectedAsync(token);
+                    await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", token);
                     connected = true;
                 }
                 else if (!await warp.IsConnectedAsync(token))
@@ -214,19 +260,7 @@ internal sealed class TrayApplication : ApplicationContext
                     throw new InvalidOperationException("WARP отключился во время проверки.");
                 }
 
-                var available = true;
-                foreach (var site in candidate.Sites)
-                {
-                    results.SetNote($"DNS {address} · проверяем {site.Domain} с WARP…");
-                    var error = await throughWindows.CheckSiteAsync(candidate.Resolver, candidate.Template, site.Domain, [], token);
-                    results.RecordWarpResult(candidate, site.Domain, error);
-                    available &= error is null;
-                }
-
-                if (!await warp.IsConnectedAsync(token))
-                    throw new InvalidOperationException("WARP отключился во время проверки.");
-                results.MarkWarpCandidate(candidate, available);
-                return available;
+                return await CheckWarpCandidateAsync(warp, throughWindows, candidate, token);
             }, cancellation);
 
             cancellation.ThrowIfCancellationRequested();

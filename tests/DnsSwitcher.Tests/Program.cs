@@ -74,6 +74,12 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(WarpClient.IsConnected("Status update: Connected\r\n"), "Connected CLI status");
         Assert(!WarpClient.IsConnected("Status update: Connecting\r\n"), "Connecting is not ready");
         Assert(!WarpClient.IsConnected("Status update: Disconnected\r\n"), "Disconnected is not ready");
+        Assert(WarpClient.IsConnected("\u001b[32mStatus update: Connected (healthy)\u001b[0m\r\n"),
+            "A decorated connected state is recognized");
+        Assert(!WarpClient.IsConnected("Status update: Unable\nReason: Previously Connected"),
+            "The reason text cannot confirm the connection");
+        Assert(WarpClient.DescribeStatus("Status update: Unable\r\nReason: Registration Missing")
+            == "Status update: Unable · Reason: Registration Missing", "The timeout retains the reported reason");
     })),
     ("Unencrypted and encrypted Windows DNS states are distinct", () => Check(() =>
     {

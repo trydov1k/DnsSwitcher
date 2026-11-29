@@ -13,36 +13,81 @@ public sealed class WarpClient
             throw new InvalidOperationException("В Cloudflare One Client требуется режим Traffic only (TunnelOnly).");
     }
 
-    public async Task EnsureConnectedAsync(CancellationToken cancellation)
+    public async Task EnsureConnectedAsync(CancellationToken cancellation, Action<string>? reportStatus = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(40));
+        var last = "клиент ещё не прислал статус";
         try
         {
-            if (await IsConnectedAsync(deadline.Token))
+            var output = await RunAsync("status", deadline.Token);
+            last = DescribeStatus(output);
+            if (IsConnected(output))
                 return;
 
+            reportStatus?.Invoke(last);
             await RunAsync("connect", deadline.Token);
-            while (!await IsConnectedAsync(deadline.Token))
+            var requestedAt = Stopwatch.GetTimestamp();
+            var retried = false;
+            while (true)
+            {
+                output = await RunAsync("status", deadline.Token);
+                if (IsConnected(output))
+                    return;
+                var current = DescribeStatus(output);
+                if (!string.Equals(current, last, StringComparison.Ordinal))
+                {
+                    last = current;
+                    reportStatus?.Invoke(last);
+                }
+
+                if (!retried && Stopwatch.GetElapsedTime(requestedAt) >= TimeSpan.FromSeconds(12) &&
+                    ReportsState(output, "Disconnected"))
+                {
+                    retried = true;
+                    reportStatus?.Invoke($"Повторяем команду подключения · {last}");
+                    await RunAsync("connect", deadline.Token);
+                }
+
                 await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
+            }
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
-            throw new InvalidOperationException("WARP не перешёл в состояние Connected за 40 секунд.");
+            throw new TimeoutException(
+                $"WARP не подключился за 40 секунд. Последний статус: {last}");
         }
     }
 
     public async Task<bool> IsConnectedAsync(CancellationToken cancellation) =>
         IsConnected(await RunAsync("status", cancellation));
 
-    internal static bool IsConnected(string output) =>
-        output.Split('\n').Any(line =>
+    internal static bool IsConnected(string output) => ReportsState(output, "Connected");
+
+    private static bool ReportsState(string output, string expected)
+    {
+        foreach (var line in StatusLines(output))
         {
-            var value = line.Trim();
-            return value.Equals("Connected", StringComparison.OrdinalIgnoreCase) ||
-                value.Equals("Status update: Connected", StringComparison.OrdinalIgnoreCase) ||
-                value.Equals("Status: Connected", StringComparison.OrdinalIgnoreCase);
-        });
+            var state = Regex.Replace(line, @"^Status(?:\s+update)?\s*:\s*", "",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (Regex.IsMatch(state, $"^{expected}\\s*(?:$|\\([^\\r\\n]*\\)$)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                return true;
+        }
+        return false;
+    }
+
+    internal static string DescribeStatus(string output)
+    {
+        var detail = string.Join(" · ", StatusLines(output));
+        if (detail.Length == 0)
+            return "пустой ответ warp-cli";
+        return detail.Length <= 360 ? detail : detail[..360] + "…";
+    }
+
+    private static IEnumerable<string> StatusLines(string output) =>
+        Regex.Replace(output, @"\x1b\[[0-?]*[ -/]*[@-~]", "")
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static async Task<string> RunAsync(string command, CancellationToken cancellation)
     {
@@ -78,8 +123,9 @@ public sealed class WarpClient
                 var error = (await errors).Trim();
                 var result = await output;
                 if (process.ExitCode != 0)
-                    throw new InvalidOperationException($"WARP: команда {command} завершилась с ошибкой. {error}");
-                return result;
+                    throw new InvalidOperationException(
+                        $"WARP: команда {command} завершилась с кодом {process.ExitCode}. {DescribeStatus(result + "\n" + error)}");
+                return command == "status" && error.Length != 0 ? result + "\n" + error : result;
             }
             catch (OperationCanceledException)
             {
