@@ -127,18 +127,11 @@ internal sealed class ZapretInstallation
         if (current.Running)
         {
             await RunServiceMenuAsync("2", null);
-            if (ReadStatus().Running)
-                throw new InvalidOperationException("Zapret продолжает работать после остановки.");
         }
 
         if (action == ZapretAction.Enable)
         {
             await RunServiceMenuAsync("1", strategy);
-            using var service = new ServiceController("zapret");
-            service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
-            if (!string.Equals(ReadStatus().Strategy, Path.GetFileNameWithoutExtension(strategy),
-                    StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Служба Zapret не запустилась с выбранной конфигурацией.");
         }
         else if (action == ZapretAction.Test)
         {
@@ -171,16 +164,24 @@ internal sealed class ZapretInstallation
                     throw new InvalidOperationException("Запись конфигурации отсутствует в меню Zapret.");
             }
 
-            var final = await ReadUntilAsync(process.StandardOutput,
+            // The upstream menu pauses after changing the service. A redirected pause can wait
+            // on the console instead of the input pipe. Verify Windows state, then close the menu.
+            var menuReady = ReadUntilAsync(process.StandardOutput,
                 text => PausePrompt.IsMatch(text) || text.Contains(MenuPrompt), timeout.Token);
-            if (!final.Contains(MenuPrompt))
+            try
             {
-                await process.StandardInput.WriteLineAsync("");
-                await ReadUntilAsync(process.StandardOutput, text => text.Contains(MenuPrompt), timeout.Token);
+                await WaitForStateAsync(strategy, process, timeout.Token);
+                await Task.WhenAny(menuReady, Task.Delay(TimeSpan.FromSeconds(3), timeout.Token));
             }
-
-            await process.StandardInput.WriteLineAsync("0");
-            await process.WaitForExitAsync(timeout.Token);
+            finally
+            {
+                if (!process.HasExited)
+                    process.Kill();
+                await process.WaitForExitAsync();
+                try { await menuReady; }
+                catch (InvalidOperationException) { /* The menu can be closed before emitting its final prompt. */ }
+                catch (OperationCanceledException) { }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -191,6 +192,29 @@ internal sealed class ZapretInstallation
             if (!process.HasExited)
                 process.Kill(entireProcessTree: true);
         }
+    }
+
+    private static async Task WaitForStateAsync(string? strategy, Process menu, CancellationToken cancellation)
+    {
+        while (!menu.HasExited)
+        {
+            if (strategy is null)
+            {
+                if (!ReadStatus().Running)
+                    return;
+            }
+            else
+            {
+                var state = ReadStatus();
+                if (state.Running && string.Equals(state.Strategy, Path.GetFileNameWithoutExtension(strategy),
+                        StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+
+            await Task.Delay(250, cancellation);
+        }
+
+        throw new InvalidOperationException("Меню Zapret завершилось, но Windows не подтвердила новое состояние.");
     }
 
     private static async Task<string> ReadUntilAsync(StreamReader reader, Func<string, bool> ready, CancellationToken cancellation)
