@@ -190,11 +190,26 @@ internal sealed class TrayApplication : ApplicationContext
             results.SetNote(error.Message);
             if (action == Operation.Enable)
                 Notify("Не удалось подключиться. Подробности доступны в главном окне.", ToolTipIcon.Warning);
-            else
+            else if (action == Operation.Disable)
                 MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
+            if (action == Operation.Check)
+            {
+                writing = true;
+                UpdateControls();
+                try
+                {
+                    if (await new WarpClient().DisconnectIfInstalledAsync(CancellationToken.None))
+                        results.AppendNote("WARP отключён.");
+                }
+                catch (Exception error)
+                {
+                    results.AppendNote($"Не удалось отключить WARP. {error.Message}");
+                }
+            }
+
             writing = false;
             operation = null;
             RefreshState();

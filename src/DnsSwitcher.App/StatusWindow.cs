@@ -80,6 +80,8 @@ internal sealed class StatusWindow : Form
 
     public void SetNote(string text) => note.Text = text;
 
+    public void AppendNote(string text) => note.Text += Environment.NewLine + text;
+
     public void LoadReport(string adapter, ResolverResult[] report, bool dnsOnly = false)
     {
         this.dnsOnly = dnsOnly;
