@@ -9,6 +9,7 @@ internal sealed class MainWindow : Form
     private readonly Button check = new() { Text = "Проверить DNS", AutoSize = true };
     private readonly TabControl pages = new() { Dock = DockStyle.Fill };
     private readonly SettingsPage settingsPage;
+    private readonly ZapretPage zapretPage;
     private readonly Button cancel = new() { Text = "Отменить замер", AutoSize = true, Visible = false };
     private readonly DataGridView grid = new()
     {
@@ -25,7 +26,8 @@ internal sealed class MainWindow : Form
     private bool dnsOnly;
 
     public MainWindow(UserSettings settings, Action<Guid, bool, bool> savePreferences,
-        Func<Task> checkDns, Action openDirectory, Action cancelCheck)
+        Func<Task> checkDns, Action openDirectory, Action cancelCheck, Action<string> saveZapretDirectory,
+        Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> runZapret)
     {
         Text = "DnsSwitcher";
         MinimumSize = new(620, 400);
@@ -63,6 +65,8 @@ internal sealed class MainWindow : Form
         settingsPage = new SettingsPage(settings, savePreferences, openDirectory);
         pages.TabPages.Add(resultsPage);
         pages.TabPages.Add(settingsPage);
+        zapretPage = new ZapretPage(settings.ZapretDirectory, saveZapretDirectory, runZapret);
+        pages.TabPages.Add(zapretPage);
         Controls.Add(pages);
         // The results page can be hidden on the first launch.
         void SetInitialSplitterDistance(object? sender, EventArgs args)
@@ -91,6 +95,7 @@ internal sealed class MainWindow : Form
     {
         check.Enabled = canCheck;
         settingsPage.Enabled = canEditSettings;
+        zapretPage.SetIdle(canEditSettings);
         cancel.Visible = canCancel;
     }
 

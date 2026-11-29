@@ -8,8 +8,27 @@ namespace DnsSwitcher.App;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length != 0 && args[0] == "--zapret-admin")
+        {
+            try
+            {
+                if (args.Length is not (3 or 4) || !Enum.TryParse<ZapretAction>(args[1], out var action) ||
+                    !Enum.IsDefined(action))
+                    throw new ArgumentException("Неизвестная команда Zapret.");
+
+                new ZapretInstallation(args[2]).RunElevatedAsync(action, args.ElementAtOrDefault(3))
+                    .GetAwaiter().GetResult();
+            }
+            catch (Exception error)
+            {
+                Environment.ExitCode = 1;
+                MessageBox.Show(error.Message, "Zapret", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return;
+        }
+
         using var instance = new Mutex(true, @"Local\DnsSwitcher.Tray", out var created);
         if (!created)
             return;
@@ -51,7 +70,8 @@ internal sealed class TrayApplication : ApplicationContext
     public TrayApplication(UserSettings settings)
     {
         this.settings = settings;
-        results = new(settings, SavePreferences, () => RunAsync(Operation.Check), OpenDirectory, () => operation?.Cancel())
+        results = new(settings, SavePreferences, () => RunAsync(Operation.Check), OpenDirectory, () => operation?.Cancel(),
+            SaveZapretDirectory, RunZapretAsync)
         {
             Icon = applicationIcon
         };
@@ -226,7 +246,39 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
-    private async Task DisableAsync(CancellationToken cancellation)
+    private void SaveZapretDirectory(string directory)
+    {
+        var updated = settings with { ZapretDirectory = directory };
+        LocalFiles.SaveSettings(updated);
+        settings = updated;
+    }
+
+    private async Task<ZapretReport?> RunZapretAsync(ZapretInstallation installation, ZapretAction action, string? strategy)
+    {
+        if (operation is not null)
+            throw new InvalidOperationException("Дождитесь завершения текущей операции.");
+
+        using var lifetime = new CancellationTokenSource();
+        operation = lifetime;
+        writing = true;
+        try
+        {
+            UpdateControls();
+            if (action == ZapretAction.Test)
+                await DisableAsync(lifetime.Token, announce: false);
+
+            return await installation.RunAsync(action, strategy);
+        }
+        finally
+        {
+            writing = false;
+            operation = null;
+            RefreshState();
+            UpdateControls();
+        }
+    }
+
+    private async Task DisableAsync(CancellationToken cancellation, bool announce = true)
     {
         var summaries = new List<string>();
         var errors = new List<string>();
@@ -259,6 +311,9 @@ internal sealed class TrayApplication : ApplicationContext
 
         if (errors.Count != 0)
             throw new InvalidOperationException(string.Join(Environment.NewLine, summaries.Concat(errors)));
+
+        if (!announce)
+            return;
 
         var message = summaries.Count == 0 ? "Активных настроек DnsSwitcher или WARP нет."
             : string.Join(" ", summaries);

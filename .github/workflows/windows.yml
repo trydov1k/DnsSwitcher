@@ -79,6 +79,27 @@ jobs:
           }
           $service.Dispose()
 
+          $zapret = Join-Path $env:RUNNER_TEMP 'Zapret fixture'
+          New-Item -ItemType Directory -Path (Join-Path $zapret 'bin'), (Join-Path $zapret 'utils') -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $zapret 'service.bat') -Value 'set "LOCAL_VERSION=1.10.4"'
+          New-Item -ItemType File -Path (Join-Path $zapret 'bin/winws.exe') | Out-Null
+          @'
+          $type = Read-Host "Enter 1 or 2"
+          $mode = Read-Host "Enter 1 or 2"
+          if ($type -ne '1' -or $mode -ne '1') { exit 2 }
+          Set-Content -LiteralPath (Join-Path $PSScriptRoot 'test-input.txt') -Value "$type $mode"
+          '@ | Set-Content -LiteralPath (Join-Path $zapret 'utils/test zapret.ps1')
+          $app = Join-Path $install 'DnsSwitcher.App.exe'
+          $test = Start-Process -FilePath $app -ArgumentList ('--zapret-admin Test "' + $zapret + '"') -PassThru
+          if (!$test.WaitForExit(30000)) {
+            $test.Kill()
+            throw "The Zapret test process did not exit."
+          }
+          $testInput = Join-Path $zapret 'utils/test-input.txt'
+          if ($test.ExitCode -ne 0 -or !(Test-Path $testInput) -or (Get-Content -LiteralPath $testInput) -ne '1 1') {
+            throw "The Zapret test runner did not select standard tests and all configurations."
+          }
+
           $appIcon = Join-Path $install 'DnsSwitcher.ico'
           $sourceIcon = 'src/DnsSwitcher.App/Assets/dns-on.ico'
           if (!(Test-Path $appIcon) -or ((Get-FileHash $appIcon).Hash -ne (Get-FileHash $sourceIcon).Hash)) {

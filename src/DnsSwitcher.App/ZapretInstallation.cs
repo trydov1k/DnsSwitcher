@@ -1,0 +1,240 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.ServiceProcess;
+using System.Text;
+using System.Text.RegularExpressions;
+using DnsSwitcher.Infrastructure;
+using Microsoft.Win32;
+
+namespace DnsSwitcher.App;
+
+internal enum ZapretAction { Test, Enable, Disable }
+
+internal sealed class ZapretInstallation
+{
+    private const string MenuPrompt = "Select option (0-12):";
+    private const string StrategyPrompt = "Input option (0-";
+    private static readonly Regex PausePrompt = new(@"Press any key|нажмите любую клавишу|\.\s*\.\s*\.", RegexOptions.IgnoreCase);
+    private string TestScript => Path.Combine(DirectoryPath, "utils", "test zapret.ps1");
+    private string ReportDirectory => Path.Combine(DirectoryPath, "utils", "test results");
+    public string DirectoryPath { get; }
+
+    public ZapretInstallation(string directory)
+    {
+        DirectoryPath = Path.GetFullPath(directory);
+        var service = Path.Combine(DirectoryPath, "service.bat");
+        if (!File.Exists(service) || !File.Exists(TestScript) ||
+            !File.Exists(Path.Combine(DirectoryPath, "bin", "winws.exe")) ||
+            !Regex.IsMatch(File.ReadAllText(service), "^set \"LOCAL_VERSION=1\\.10\\.4\"\\r?$",
+                RegexOptions.Multiline | RegexOptions.IgnoreCase))
+            throw new InvalidOperationException("Выберите папку распакованного zapret-discord-youtube 1.10.4 с файлом service.bat.");
+    }
+
+    public static (bool Running, string? Strategy) ReadStatus()
+    {
+        using var service = new ServiceController("zapret");
+        bool running;
+        try
+        {
+            running = service.Status != ServiceControllerStatus.Stopped;
+        }
+        catch (InvalidOperationException error) when (error.InnerException is Win32Exception { NativeErrorCode: 1060 })
+        {
+            running = false;
+        }
+
+        if (running)
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
+            return (true, key?.GetValue("zapret-discord-youtube") as string);
+        }
+
+        var processes = Process.GetProcessesByName("winws");
+        try
+        {
+            const string prefix = "zapret: ";
+            var title = processes.Select(process => process.MainWindowTitle)
+                .FirstOrDefault(value => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            return (processes.Length != 0, title?[prefix.Length..]);
+        }
+        finally
+        {
+            foreach (var process in processes)
+                process.Dispose();
+        }
+    }
+
+    private string[] Configurations() => Directory.GetFiles(DirectoryPath, "*.bat")
+        .Select(Path.GetFileName).OfType<string>()
+        .Where(name => !name.StartsWith("service", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    public ZapretReport? LatestReport() => ReadReport(Reports().OrderByDescending(file => file.Value).FirstOrDefault().Key);
+
+    private Dictionary<string, DateTime> Reports() => !Directory.Exists(ReportDirectory)
+        ? new(StringComparer.OrdinalIgnoreCase)
+        : Directory.EnumerateFiles(ReportDirectory, "test_results_*.txt")
+            .ToDictionary(path => path, File.GetLastWriteTimeUtc, StringComparer.OrdinalIgnoreCase);
+
+    private ZapretReport? ReadReport(string? path)
+    {
+        if (path is null)
+            return null;
+        var text = LocalFiles.ReadText(path);
+        return new(File.GetLastWriteTimeUtc(path), text, ZapretReport.ReadStrategy(text, Configurations()));
+    }
+
+    public async Task<ZapretReport?> RunAsync(ZapretAction action, string? strategy)
+    {
+        var before = action == ZapretAction.Test ? Reports() : null;
+        var start = new ProcessStartInfo(Environment.ProcessPath
+            ?? throw new InvalidOperationException("Не удалось определить путь DnsSwitcher."))
+        {
+            WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = true, Verb = "runas"
+        };
+        start.ArgumentList.Add("--zapret-admin");
+        start.ArgumentList.Add(action.ToString());
+        start.ArgumentList.Add(DirectoryPath);
+        if (strategy is not null)
+            start.ArgumentList.Add(strategy);
+
+        try
+        {
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить Zapret.");
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException("Операция Zapret завершилась с ошибкой. Подробности показаны в окне Zapret.");
+        }
+        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            throw new InvalidOperationException("Подтверждение прав администратора отменено.", error);
+        }
+
+        if (before is null)
+            return null;
+        var latest = Reports().Where(file => !before.TryGetValue(file.Key, out var saved) || saved != file.Value)
+            .OrderByDescending(file => file.Value).FirstOrDefault().Key;
+        return ReadReport(latest) ?? throw new InvalidOperationException("Zapret не создал новый отчёт о тестировании.");
+    }
+
+    internal async Task RunElevatedAsync(ZapretAction action, string? strategy)
+    {
+        if (action == ZapretAction.Enable &&
+            (strategy is null || !Configurations().Contains(strategy, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Конфигурация из отчёта отсутствует. Запустите тесты заново.");
+
+        var current = ReadStatus();
+        if (current.Running)
+        {
+            await RunServiceMenuAsync("2", null);
+            if (ReadStatus().Running)
+                throw new InvalidOperationException("Zapret продолжает работать после остановки.");
+        }
+
+        if (action == ZapretAction.Enable)
+        {
+            await RunServiceMenuAsync("1", strategy);
+            using var service = new ServiceController("zapret");
+            service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
+            if (!string.Equals(ReadStatus().Strategy, Path.GetFileNameWithoutExtension(strategy),
+                    StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Служба Zapret не запустилась с выбранной конфигурацией.");
+        }
+        else if (action == ZapretAction.Test)
+        {
+            await RunTestsAsync();
+        }
+    }
+
+    private async Task RunServiceMenuAsync(string action, string? strategy)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            @"/d /c call .\service.bat admin 2>&1")
+        {
+            WorkingDirectory = DirectoryPath, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось открыть service.bat.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        try
+        {
+            await ReadUntilAsync(process.StandardOutput, text => text.Contains(MenuPrompt), timeout.Token);
+            await process.StandardInput.WriteLineAsync(action);
+            if (strategy is not null)
+            {
+                var menu = await ReadUntilAsync(process.StandardOutput, text => text.Contains(StrategyPrompt), timeout.Token);
+                var item = menu.Split('\n').Select(line => Regex.Match(line.Trim(), @"^(\d+)\.\s+(.+)$"))
+                    .FirstOrDefault(match => match.Success && match.Groups[2].Value.Equals(strategy, StringComparison.OrdinalIgnoreCase));
+                await process.StandardInput.WriteLineAsync(item?.Groups[1].Value ?? "0");
+                if (item is null)
+                    throw new InvalidOperationException("Запись конфигурации отсутствует в меню Zapret.");
+            }
+
+            var final = await ReadUntilAsync(process.StandardOutput,
+                text => PausePrompt.IsMatch(text) || text.Contains(MenuPrompt), timeout.Token);
+            if (!final.Contains(MenuPrompt))
+            {
+                await process.StandardInput.WriteLineAsync("");
+                await ReadUntilAsync(process.StandardOutput, text => text.Contains(MenuPrompt), timeout.Token);
+            }
+
+            await process.StandardInput.WriteLineAsync("0");
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new System.TimeoutException("Меню service.bat не завершило команду за две минуты.");
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+    }
+
+    private static async Task<string> ReadUntilAsync(StreamReader reader, Func<string, bool> ready, CancellationToken cancellation)
+    {
+        var buffer = new char[512];
+        var output = new StringBuilder();
+        while (true)
+        {
+            var count = await reader.ReadAsync(buffer.AsMemory(), cancellation);
+            if (count == 0)
+                break;
+
+            output.Append(buffer, 0, count);
+            var text = output.ToString();
+            if (ready(text))
+                return text;
+        }
+
+        throw new InvalidOperationException("service.bat завершился до ожидаемого пункта меню.");
+    }
+
+    private async Task RunTestsAsync()
+    {
+        const string command = """
+            $env:NO_UPDATE_CHECK = '1'
+            function Read-Host {
+                param([string]$Prompt)
+                if ($Prompt -eq 'Enter 1 or 2') { return '1' }
+                if ($Prompt) { throw "Unexpected Zapret prompt: $Prompt" }
+            }
+            & (Join-Path $PWD 'utils\test zapret.ps1')
+            """;
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+        {
+            WorkingDirectory = DirectoryPath, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true
+        };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+                     Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) })
+            start.ArgumentList.Add(argument);
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить тесты Zapret.");
+        process.StandardInput.Close();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"Тесты Zapret завершились с кодом {process.ExitCode.ToString(CultureInfo.InvariantCulture)}.");
+    }
+}

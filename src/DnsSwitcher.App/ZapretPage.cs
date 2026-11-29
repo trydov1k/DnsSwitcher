@@ -1,0 +1,201 @@
+using DnsSwitcher.Infrastructure;
+
+namespace DnsSwitcher.App;
+
+internal sealed class ZapretPage : TabPage
+{
+    private readonly Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> run;
+    private readonly Action<string> saveDirectory;
+    private readonly Button choose = new() { Text = "Выбрать папку с Zapret", AutoSize = true };
+    private readonly Button test = new() { Text = "Тест конфигураций Zapret", AutoSize = true };
+    private readonly Button enable = new() { Text = "Включить Zapret", AutoSize = true };
+    private readonly Button disable = new() { Text = "Выключить Zapret", AutoSize = true };
+    private readonly Label path = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
+    private readonly Label status = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
+    private readonly Label message = new() { Dock = DockStyle.Fill, AutoSize = true };
+    private readonly TextBox reportText = new()
+    {
+        Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false
+    };
+    private readonly System.Windows.Forms.Timer refresh = new() { Interval = 2000 };
+    private string? directory;
+    private ZapretReport? report;
+    private bool idle = true;
+
+    public ZapretPage(string? directory, Action<string> saveDirectory,
+        Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> run) : base("Zapret")
+    {
+        this.directory = directory;
+        this.saveDirectory = saveDirectory;
+        this.run = run;
+
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink
+        };
+        actions.Controls.AddRange([choose, test, enable, disable]);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new(12)
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(path, 0, 0);
+        layout.Controls.Add(status, 0, 1);
+        layout.Controls.Add(actions, 0, 2);
+        layout.Controls.Add(message, 0, 3);
+        layout.Controls.Add(reportText, 0, 4);
+        Controls.Add(layout);
+
+        choose.Click += (_, _) => ChooseDirectory();
+        test.Click += async (_, _) => await ExecuteAsync(ZapretAction.Test);
+        enable.Click += async (_, _) => await ExecuteAsync(ZapretAction.Enable);
+        disable.Click += async (_, _) => await ExecuteAsync(ZapretAction.Disable);
+
+        refresh.Tick += (_, _) => RefreshStatus();
+        VisibleChanged += (_, _) =>
+        {
+            refresh.Enabled = Visible;
+            if (Visible && idle)
+                LoadReport();
+        };
+        UpdateButtons();
+    }
+
+    public void SetIdle(bool value)
+    {
+        idle = value;
+        UpdateButtons();
+    }
+
+    private void ChooseDirectory()
+    {
+        using var dialog = new FolderBrowserDialog { ShowNewFolderButton = false, SelectedPath = directory ?? "" };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            var selected = new ZapretInstallation(dialog.SelectedPath);
+            saveDirectory(selected.DirectoryPath);
+            directory = selected.DirectoryPath;
+            LoadReport();
+        }
+        catch (Exception error) { message.Text = error.Message; }
+    }
+
+    private async Task ExecuteAsync(ZapretAction action)
+    {
+        try
+        {
+            if (directory is null)
+                return;
+            var installation = new ZapretInstallation(directory);
+            string? strategy = null;
+            var enableAfterTest = false;
+            if (action == ZapretAction.Enable)
+            {
+                report = installation.LatestReport();
+                ShowReport();
+                strategy = report?.Strategy;
+                if (strategy is null)
+                {
+                    message.Text = "В отчёте нет доступной конфигурации. Сначала запустите тесты.";
+                    return;
+                }
+
+                if (report!.IsStale(DateTimeOffset.UtcNow))
+                {
+                    var choice = MessageBox.Show(this,
+                        "Тестам больше суток. Запустить новые перед включением?\n«Нет» — включить конфигурацию из последнего отчёта.",
+                        "Тесты Zapret", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    if (choice == DialogResult.Cancel)
+                        return;
+                    if (choice == DialogResult.Yes)
+                    {
+                        enableAfterTest = true;
+                        action = ZapretAction.Test;
+                    }
+                }
+            }
+
+            message.Text = action == ZapretAction.Test
+                ? "Отключаем DNS, WARP и активный Zapret, затем тестируем все конфигурации. Это может занять несколько минут."
+                : "Выполняется команда Zapret…";
+            var fresh = await run(installation, action, action == ZapretAction.Enable ? strategy : null);
+            if (fresh is not null)
+            {
+                report = fresh;
+                ShowReport();
+            }
+
+            if (enableAfterTest && fresh?.Strategy is { } winner)
+            {
+                message.Text = $"Включаем лучшую конфигурацию: {winner}";
+                await run(installation, ZapretAction.Enable, winner);
+                action = ZapretAction.Enable;
+            }
+
+            message.Text = action switch
+            {
+                ZapretAction.Test when report?.Strategy is not null => $"Тесты завершены. Лучшая конфигурация: {report.Strategy}",
+                ZapretAction.Test => "Тесты завершены. Zapret не выбрал доступную конфигурацию.",
+                ZapretAction.Enable => "Zapret включён.",
+                _ => "Zapret выключен."
+            };
+        }
+        catch (Exception error) { message.Text = error.Message; }
+        finally { RefreshStatus(); }
+    }
+
+    private void LoadReport()
+    {
+        report = null;
+        message.Text = "";
+        try
+        {
+            if (directory is not null)
+                report = new ZapretInstallation(directory).LatestReport();
+        }
+        catch (Exception error) { message.Text = error.Message; }
+
+        path.Text = directory ?? "Папка Zapret не выбрана.";
+        ShowReport();
+        RefreshStatus();
+    }
+
+    private void ShowReport()
+    {
+        reportText.Text = report is null ? "" : $"Отчёт Zapret от {report.Time.LocalDateTime:g}\r\n\r\n{report.Text}";
+    }
+
+    private void RefreshStatus()
+    {
+        if (!idle)
+            return;
+
+        try
+        {
+            var state = ZapretInstallation.ReadStatus();
+            status.Text = state.Running ? $"Статус Zapret: включён · {state.Strategy ?? "конфигурация неизвестна"}"
+                : "Статус Zapret: выключен";
+        }
+        catch (Exception error) { status.Text = $"Статус Zapret недоступен. {error.Message}"; }
+    }
+
+    private void UpdateButtons()
+    {
+        choose.Enabled = idle;
+        test.Enabled = enable.Enabled = disable.Enabled = idle && directory is not null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            refresh.Dispose();
+        base.Dispose(disposing);
+    }
+}

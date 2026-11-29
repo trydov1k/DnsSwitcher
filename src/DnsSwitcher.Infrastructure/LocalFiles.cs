@@ -77,7 +77,7 @@ public static class LocalFiles
 }
 
 public sealed record UserSettings(Guid? AdapterId = null, bool Initialized = false,
-    bool AutoConnectWarp = true);
+    bool AutoConnectWarp = true, string? ZapretDirectory = null);
 
 public sealed record Assignment(Guid Adapter, DnsState State);
 public sealed record PendingChange(Guid Adapter, DnsState Before, DnsState Requested);

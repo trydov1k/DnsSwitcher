@@ -5,6 +5,19 @@ using DnsSwitcher.Infrastructure;
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Zapret chooses a strategy only from the current installation and detects stale reports", () => Check(() =>
+    {
+        var available = new[] { "general.bat", "general (ALT9).bat" };
+        var text = "Config: general (ALT9).bat (Type: standard)\r\nBest strategy: general (alt9).bat\r\n";
+        Assert(ZapretReport.ReadStrategy(text, available) == available[1], "Use the installed file name");
+        Assert(ZapretReport.ReadStrategy("Best strategy: ..\\general.bat", available) is null, "Reject paths");
+        Assert(ZapretReport.ReadStrategy("Best strategy: removed.bat", available) is null, "Reject removed strategies");
+        Assert(ZapretReport.ReadStrategy("Best strategy: ", available) is null, "Handle no winner");
+        var now = new DateTimeOffset(2026, 11, 29, 18, 0, 0, TimeSpan.Zero);
+        var report = new ZapretReport(now, text, available[1]);
+        Assert(!report.IsStale(now.AddHours(24)) && report.IsStale(now.AddHours(24).AddSeconds(1)),
+            "An offer to retest is triggered only after one day");
+    })),
     ("Automatic WARP connection defaults on and preserves explicit settings", () => Check(() =>
     {
         Assert(new UserSettings().AutoConnectWarp, "New settings enable auto-connect");
