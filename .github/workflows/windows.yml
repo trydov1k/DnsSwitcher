@@ -61,7 +61,7 @@ jobs:
           $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'DnsSwitcher.lnk'
           if (!(Test-Path $shortcutPath)) { throw "The Start menu shortcut is missing." }
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-          if (($shortcut.IconLocation -replace "",\s*", ",") -ne "$appIcon,0") {
+          if (($shortcut.IconLocation -replace ',\s*', ',') -ne "$appIcon,0") {
             throw "Unexpected Start menu icon: $($shortcut.IconLocation)"
           }
           $uninstall = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DnsSwitcher_is1'
