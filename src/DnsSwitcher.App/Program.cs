@@ -194,10 +194,7 @@ internal sealed class TrayApplication : ApplicationContext
 
             if (settings.AutoConnectWarp)
             {
-                if (action == Operation.Check)
-                    await CheckWithWarpAsync(report, lifetime.Token);
-                else
-                    await EnableWithWarpAsync(network, report, lifetime.Token);
+                await RunWithWarpAsync(network, report, keepWinner: action == Operation.Enable, lifetime.Token);
                 return;
             }
 
@@ -321,22 +318,6 @@ internal sealed class TrayApplication : ApplicationContext
         Notify(message);
     }
 
-    private async Task CheckWithWarpAsync(ResolverResult[] report, CancellationToken cancellation)
-    {
-        var warp = new WarpClient();
-        await warp.VerifyModeAsync(cancellation);
-        await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", cancellation);
-        var probe = new NetworkProbe();
-        var passed = 0;
-        foreach (var candidate in report.Where(candidate => candidate.Eligible))
-        {
-            if (await CheckWarpCandidateAsync(warp, probe, candidate, cancellation))
-                passed++;
-        }
-
-        results.SetNote($"Проверка с WARP завершена. Подходящих DNS: {passed}.");
-    }
-
     private async Task ConnectWarpAsync(WarpClient warp, string stage, CancellationToken cancellation)
     {
         results.SetNote($"{stage}…");
@@ -362,48 +343,42 @@ internal sealed class TrayApplication : ApplicationContext
         return available;
     }
 
-    private async Task EnableWithWarpAsync(NetworkBinding network, ResolverResult[] report, CancellationToken cancellation)
+    private async Task RunWithWarpAsync(NetworkBinding network, ResolverResult[] report, bool keepWinner,
+        CancellationToken cancellation)
     {
         var warp = new WarpClient();
         await warp.VerifyModeAsync(cancellation);
+        await DisconnectWarpAsync(warp, cancellation);
         await using var trial = await DnsTrialSession.StartAsync(network, cancellation);
-        var connected = false;
-        var throughWindows = new NetworkProbe();
+        var probe = new NetworkProbe();
 
         ResolverResult? winner;
+        int passed;
         try
         {
-            winner = await CandidateSelection.TryInRankOrderAsync(report, async (candidate, token) =>
+            (winner, passed) = await CandidateSelection.CheckWithWarpAsync(report, keepWinner, async (candidate, token) =>
             {
                 var address = candidate.Resolver.Address;
                 results.SetNote($"Назначаем для проверки DNS {address}…");
                 await trial.ApplyAsync(candidate);
                 token.ThrowIfCancellationRequested();
-                if (!connected)
-                {
-                    await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", token);
-                    connected = true;
-                }
-                else if (!await warp.IsConnectedAsync(token))
-                {
-                    throw new InvalidOperationException("WARP отключился во время проверки.");
-                }
-
-                return await CheckWarpCandidateAsync(warp, throughWindows, candidate, token);
-            }, cancellation);
-
+                await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", token);
+                return await CheckWarpCandidateAsync(warp, probe, candidate, token);
+            }, token => DisconnectWarpAsync(warp, token), cancellation);
             cancellation.ThrowIfCancellationRequested();
+
+            if (winner is not null)
+                await trial.KeepAsync();
         }
         catch (Exception error)
         {
-            try
-            {
-                await trial.RevertAsync();
-            }
-            catch (Exception rollbackError)
-            {
-                throw new InvalidOperationException($"{error.Message} Восстановление DNS не подтверждено: {rollbackError.Message}", error);
-            }
+            var cleanupErrors = new List<string>();
+            try { await DisconnectWarpAsync(warp, CancellationToken.None); }
+            catch (Exception cleanupError) { cleanupErrors.Add($"Отключение WARP не подтверждено. {cleanupError.Message}"); }
+            try { await trial.RevertAsync(); }
+            catch (Exception cleanupError) { cleanupErrors.Add($"Восстановление DNS не подтверждено. {cleanupError.Message}"); }
+            if (cleanupErrors.Count != 0)
+                throw new InvalidOperationException($"{error.Message} {string.Join(" ", cleanupErrors)}", error);
 
             throw;
         }
@@ -411,16 +386,25 @@ internal sealed class TrayApplication : ApplicationContext
         if (winner is null)
         {
             await trial.RevertAsync();
-            const string message = "С WARP ни один DNS не прошёл проверку всех доменов. Предыдущие настройки DNS восстановлены.";
+            var message = keepWinner
+                ? "С WARP ни один DNS не прошёл проверку всех доменов. Предыдущие настройки DNS восстановлены."
+                : $"Проверка с WARP завершена. Подходящих DNS: {passed}. Предыдущие настройки DNS восстановлены.";
             results.SetNote(message);
-            Notify(message);
+            if (keepWinner)
+                Notify(message);
             return;
         }
 
-        await trial.KeepAsync();
         var success = $"Назначен DNS {winner.Resolver.Address}. Все домены прошли проверку с WARP.";
         results.SetNote(success);
         Notify(success);
+    }
+
+    private async Task DisconnectWarpAsync(WarpClient warp, CancellationToken cancellation)
+    {
+        results.SetNote("Ожидаем отключения Cloudflare WARP…");
+        if (!await warp.DisconnectIfInstalledAsync(cancellation))
+            throw new InvalidOperationException("Команда warp-cli не найдена.");
     }
 
     private async Task ApplyAsync(string command, string[] arguments)

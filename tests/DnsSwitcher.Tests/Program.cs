@@ -172,17 +172,35 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(probe.HttpsCalls == 0 && report.All(candidate => candidate.Eligible),
             "A failed site without WARP cannot eliminate a candidate");
 
-        var tried = new List<string>();
-        var winner = await CandidateSelection.TryInRankOrderAsync(report, (candidate, _) =>
+        var steps = new List<string>();
+        Task<bool> Verify(ResolverResult candidate, CancellationToken cancellation)
         {
             var address = candidate.Resolver.Address.ToString();
-            tried.Add(address);
+            steps.Add(address);
             return Task.FromResult(address == "192.0.2.1");
-        }, default);
-        Assert(tried.SequenceEqual(["192.0.2.4", "192.0.2.1"]) &&
-            winner?.Resolver.Address.ToString() == "192.0.2.1", "The first passing candidate wins");
-        Assert(await CandidateSelection.TryInRankOrderAsync(report,
-            (_, _) => Task.FromResult(false), default) is null, "A full failure must have no winner");
+        }
+
+        Task Disconnect(CancellationToken cancellation)
+        {
+            steps.Add("disconnect");
+            return Task.CompletedTask;
+        }
+
+        var selection = await CandidateSelection.CheckWithWarpAsync(report, true, Verify, Disconnect, default);
+        Assert(steps.SequenceEqual(["192.0.2.4", "disconnect", "192.0.2.1"]) &&
+            selection.Winner?.Resolver.Address.ToString() == "192.0.2.1",
+            "Connecting disconnects between candidates and keeps WARP with the first winner");
+
+        steps.Clear();
+        selection = await CandidateSelection.CheckWithWarpAsync(report, false, Verify, Disconnect, default);
+        Assert(steps.SequenceEqual(["192.0.2.4", "disconnect", "192.0.2.1", "disconnect", "192.0.2.2", "disconnect"]) &&
+            selection.Winner is null && selection.Passed == 1, "Manual checks disconnect after every candidate");
+
+        steps.Clear();
+        selection = await CandidateSelection.CheckWithWarpAsync(report, true,
+            (_, _) => Task.FromResult(false), Disconnect, default);
+        Assert(selection.Winner is null && steps.SequenceEqual(["disconnect", "disconnect", "disconnect"]),
+            "A full failure leaves WARP disconnected");
     }),
     ("WARP status waits for a connected state", () => Check(() =>
     {
