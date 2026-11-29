@@ -6,9 +6,15 @@ namespace DnsSwitcher.Infrastructure;
 
 public sealed class WarpClient
 {
+    private readonly Func<string, CancellationToken, Task<string>> run;
+
+    public WarpClient() : this(RunAsync) { }
+
+    internal WarpClient(Func<string, CancellationToken, Task<string>> run) => this.run = run;
+
     public async Task VerifyModeAsync(CancellationToken cancellation)
     {
-        var settings = await RunAsync("settings", cancellation);
+        var settings = await run("settings", cancellation);
         if (!Regex.IsMatch(settings, @"\bTunnelOnly\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             throw new InvalidOperationException("В Cloudflare One Client требуется режим Traffic only (TunnelOnly).");
     }
@@ -20,18 +26,18 @@ public sealed class WarpClient
         var last = "клиент ещё не прислал статус";
         try
         {
-            var output = await RunAsync("status", deadline.Token);
+            var output = await run("status", deadline.Token);
             last = DescribeStatus(output);
             if (IsConnected(output))
                 return;
 
             reportStatus?.Invoke(last);
-            await RunAsync("connect", deadline.Token);
+            await run("connect", deadline.Token);
             var requestedAt = Stopwatch.GetTimestamp();
             var retried = false;
             while (true)
             {
-                output = await RunAsync("status", deadline.Token);
+                output = await run("status", deadline.Token);
                 if (IsConnected(output))
                     return;
                 var current = DescribeStatus(output);
@@ -46,7 +52,7 @@ public sealed class WarpClient
                 {
                     retried = true;
                     reportStatus?.Invoke($"Повторяем команду подключения · {last}");
-                    await RunAsync("connect", deadline.Token);
+                    await run("connect", deadline.Token);
                 }
 
                 await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
@@ -59,8 +65,41 @@ public sealed class WarpClient
         }
     }
 
+    public async Task<bool> DisconnectIfInstalledAsync(CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var last = "клиент ещё не прислал статус";
+        try
+        {
+            var status = await run("status", deadline.Token);
+            last = DescribeStatus(status);
+            if (ReportsState(status, "Disconnected"))
+                return true;
+
+            await run("disconnect", deadline.Token);
+            while (true)
+            {
+                status = await run("status", deadline.Token);
+                last = DescribeStatus(status);
+                if (ReportsState(status, "Disconnected"))
+                    return true;
+
+                await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
+            }
+        }
+        catch (WarpCliNotFoundException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            throw new TimeoutException($"WARP не подтвердил отключение за 15 секунд. Последний статус: {last}");
+        }
+    }
+
     public async Task<bool> IsConnectedAsync(CancellationToken cancellation) =>
-        IsConnected(await RunAsync("status", cancellation));
+        IsConnected(await run("status", cancellation));
 
     internal static bool IsConnected(string output) => ReportsState(output, "Connected");
 
@@ -110,7 +149,7 @@ public sealed class WarpClient
         }
         catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3)
         {
-            throw new InvalidOperationException("Команда warp-cli не найдена. Установите Cloudflare One Client.", error);
+            throw new WarpCliNotFoundException(error);
         }
 
         using (process)
@@ -137,4 +176,7 @@ public sealed class WarpClient
             }
         }
     }
+
+    private sealed class WarpCliNotFoundException(Exception inner)
+        : InvalidOperationException("Команда warp-cli не найдена. Установите Cloudflare One Client.", inner);
 }

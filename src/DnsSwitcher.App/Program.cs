@@ -90,20 +90,23 @@ internal sealed class TrayApplication : ApplicationContext
 
     private async Task RunAsync(Operation action)
     {
-        if (operation is not null || settings.AdapterId is not { } id)
+        if (operation is not null)
             return;
 
         using var lifetime = new CancellationTokenSource();
         operation = lifetime;
+        writing = action == Operation.Disable;
         try
         {
             UpdateMenu();
             if (action == Operation.Disable)
             {
-                await ApplyAsync("reset", [id.ToString()]);
-                Notify("IPv4 DNS переведён в автоматический режим.");
+                await DisableAsync(lifetime.Token);
                 return;
             }
+
+            if (settings.AdapterId is not { } id)
+                return;
 
             var resolvers = Configuration.ReadResolvers(LocalFiles.ReadText(LocalFiles.DnsPath));
             var domains = Configuration.ReadDomains(LocalFiles.ReadText(LocalFiles.SitesPath));
@@ -190,6 +193,46 @@ internal sealed class TrayApplication : ApplicationContext
             RefreshState();
             UpdateMenu();
         }
+    }
+
+    private async Task DisableAsync(CancellationToken cancellation)
+    {
+        var summaries = new List<string>();
+        var errors = new List<string>();
+        try
+        {
+            if (await new WarpClient().DisconnectIfInstalledAsync(cancellation))
+                summaries.Add("WARP отключён.");
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            errors.Add($"Не удалось отключить WARP. {error.Message}");
+        }
+
+        if (settings.AdapterId is { } id && adapterName is not null)
+        {
+            try
+            {
+                var journal = SwitchJournal.Read();
+                if (journal.Pending is not null || journal.Trial is not null ||
+                    !WindowsDns.Read(id).Matches(DnsState.Automatic))
+                    await ApplyAsync("reset", [id.ToString()]);
+
+                summaries.Add("IPv4 DNS в автоматическом режиме.");
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                errors.Add($"Не удалось сбросить IPv4 DNS. {error.Message}");
+            }
+        }
+
+        if (errors.Count != 0)
+            throw new InvalidOperationException(string.Join(Environment.NewLine, summaries.Concat(errors)));
+
+        var message = summaries.Count == 0 ? "Активных настроек DnsSwitcher или WARP нет."
+            : string.Join(" ", summaries);
+        results.SetNote(message);
+        Notify(message);
     }
 
     private async Task CheckWithWarpAsync(ResolverResult[] report, CancellationToken cancellation)
@@ -404,7 +447,8 @@ internal sealed class TrayApplication : ApplicationContext
     private void UpdateMenu()
     {
         var idle = operation is null;
-        check.Enabled = enable.Enabled = disable.Enabled = idle && adapterName is not null;
+        check.Enabled = enable.Enabled = idle && adapterName is not null;
+        disable.Enabled = idle;
         cancel.Visible = !idle && !writing;
         preferences.Enabled = exit.Enabled = idle;
     }

@@ -81,6 +81,24 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(WarpClient.DescribeStatus("Status update: Unable\r\nReason: Registration Missing")
             == "Status update: Unable · Reason: Registration Missing", "The timeout retains the reported reason");
     })),
+    ("WARP shutdown waits for Disconnected and skips an already disconnected client", async () =>
+    {
+        var calls = new List<string>();
+        var responses = new Queue<string>(["Status update: Connected", "Success", "Status update: Disconnected"]);
+        var warp = new WarpClient((command, _) =>
+        {
+            calls.Add(command);
+            return Task.FromResult(responses.Dequeue());
+        });
+
+        Assert(await warp.DisconnectIfInstalledAsync(default), "WARP shutdown was confirmed");
+        Assert(calls.SequenceEqual(["status", "disconnect", "status"]), "Shutdown checks the resulting WARP status");
+
+        calls.Clear();
+        responses.Enqueue("Status update: Disconnected");
+        Assert(await warp.DisconnectIfInstalledAsync(default), "An already stopped client succeeds");
+        Assert(calls.SequenceEqual(["status"]), "An already stopped client receives no disconnect command");
+    }),
     ("Unencrypted and encrypted Windows DNS states are distinct", () => Check(() =>
     {
         var classic = DnsState.Manual("192.0.2.1", null);
