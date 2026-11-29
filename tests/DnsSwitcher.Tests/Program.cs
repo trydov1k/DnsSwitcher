@@ -81,6 +81,39 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(WarpClient.DescribeStatus("Status update: Unable\r\nReason: Registration Missing")
             == "Status update: Unable · Reason: Registration Missing", "The timeout retains the reported reason");
     })),
+    ("WARP resets the connection once after a DNS lookup failure", async () =>
+    {
+        var failedStatus = "Status update: Unable\nReason: CF_DNS_LOOKUP_FAILURE";
+        foreach (var secondStatus in new[] { "Status update: Connected", "Status update: Unable\nReason: DnsLookupFailed" })
+        {
+            var calls = new List<string>();
+            var responses = new Queue<string>([
+                "Status update: Disconnected", "Success", failedStatus, failedStatus, "Success",
+                "Status update: Disconnected", "Status update: Disconnected", "Success", secondStatus
+            ]);
+            var warp = new WarpClient((command, _) =>
+            {
+                calls.Add(command);
+                return Task.FromResult(responses.Dequeue());
+            });
+
+            var failedAgain = false;
+            try
+            {
+                await warp.EnsureConnectedAsync(default);
+            }
+            catch (InvalidOperationException error)
+            {
+                failedAgain = true;
+                Assert(error.Message.Contains("DnsLookupFailed") && error.Message.Contains("CF_DNS_LOOKUP_FAILURE"),
+                    "Both DNS lookup failures are reported");
+            }
+
+            Assert(failedAgain == !WarpClient.IsConnected(secondStatus), "The second attempt determines the result");
+            Assert(calls.SequenceEqual(["status", "connect", "status", "status", "disconnect", "status", "status", "connect", "status"]),
+                "Recovery confirms the disconnect before issuing one new connect");
+        }
+    }),
     ("WARP shutdown waits for Disconnected and skips an already disconnected client", async () =>
     {
         var calls = new List<string>();

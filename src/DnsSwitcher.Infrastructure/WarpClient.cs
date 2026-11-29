@@ -21,6 +21,32 @@ public sealed class WarpClient
 
     public async Task EnsureConnectedAsync(CancellationToken cancellation, Action<string>? reportStatus = null)
     {
+        try
+        {
+            await ConnectAsync(cancellation, reportStatus);
+        }
+        catch (WarpDnsLookupException firstFailure)
+        {
+            reportStatus?.Invoke("Ошибка разрешения DNS в WARP. Отключаем клиент перед повторным подключением.");
+            try
+            {
+                if (!await DisconnectIfInstalledAsync(cancellation))
+                    throw new InvalidOperationException("Команда warp-cli не найдена.");
+
+                reportStatus?.Invoke("WARP отключён. Повторяем подключение.");
+                await ConnectAsync(cancellation, reportStatus, recovering: true);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                throw new InvalidOperationException(
+                    $"Не удалось переподключить WARP после ошибки DNS. {error.Message} Первый сбой: {firstFailure.Message}",
+                    error);
+            }
+        }
+    }
+
+    private async Task ConnectAsync(CancellationToken cancellation, Action<string>? reportStatus, bool recovering = false)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(40));
         var last = "клиент ещё не прислал статус";
@@ -30,6 +56,7 @@ public sealed class WarpClient
             last = DescribeStatus(output);
             if (IsConnected(output))
                 return;
+            ThrowOnDnsLookupFailure(output);
 
             reportStatus?.Invoke(last);
             await run("connect", deadline.Token);
@@ -40,6 +67,7 @@ public sealed class WarpClient
                 output = await run("status", deadline.Token);
                 if (IsConnected(output))
                     return;
+                ThrowOnDnsLookupFailure(output);
                 var current = DescribeStatus(output);
                 if (!string.Equals(current, last, StringComparison.Ordinal))
                 {
@@ -47,7 +75,7 @@ public sealed class WarpClient
                     reportStatus?.Invoke(last);
                 }
 
-                if (!retried && Stopwatch.GetElapsedTime(requestedAt) >= TimeSpan.FromSeconds(12) &&
+                if (!recovering && !retried && Stopwatch.GetElapsedTime(requestedAt) >= TimeSpan.FromSeconds(12) &&
                     ReportsState(output, "Disconnected"))
                 {
                     retried = true;
@@ -57,6 +85,10 @@ public sealed class WarpClient
 
                 await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
             }
+        }
+        catch (WarpCommandException error) when (IsDnsLookupFailure(error.Message))
+        {
+            throw new WarpDnsLookupException(error.Message);
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
@@ -137,6 +169,17 @@ public sealed class WarpClient
         return false;
     }
 
+    private static void ThrowOnDnsLookupFailure(string output)
+    {
+        if (IsDnsLookupFailure(output))
+            throw new WarpDnsLookupException(DescribeStatus(output));
+    }
+
+    private static bool IsDnsLookupFailure(string output) =>
+        StatusLines(output).Any(line => Regex.IsMatch(line,
+            @"\b(?:CF_DNS_LOOKUP_FAILURE|DNS[\s_-]*Lookup[\s_-]*(?:Failure|Failed)|Failed to resolve (?:a )?hostname|Ошибка разрешения DNS)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+
     internal static string DescribeStatus(string output)
     {
         var detail = string.Join(" · ", StatusLines(output));
@@ -183,7 +226,7 @@ public sealed class WarpClient
                 var error = (await errors).Trim();
                 var result = await output;
                 if (process.ExitCode != 0)
-                    throw new InvalidOperationException(
+                    throw new WarpCommandException(
                         $"WARP: команда {command} завершилась с кодом {process.ExitCode}. {DescribeStatus(result + "\n" + error)}");
                 return command == "status" && error.Length != 0 ? result + "\n" + error : result;
             }
@@ -197,6 +240,10 @@ public sealed class WarpClient
             }
         }
     }
+
+    private sealed class WarpDnsLookupException(string message) : InvalidOperationException(message);
+
+    private sealed class WarpCommandException(string message) : InvalidOperationException(message);
 
     private sealed class WarpCliNotFoundException(Exception inner)
         : InvalidOperationException("Команда warp-cli не найдена. Установите Cloudflare One Client.", inner);
