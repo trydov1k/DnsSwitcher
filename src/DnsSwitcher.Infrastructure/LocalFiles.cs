@@ -69,7 +69,7 @@ public static class LocalFiles
     }
 }
 
-public sealed record UserSettings(Guid? AdapterId = null, bool UseDoh = false, bool Initialized = false,
+public sealed record UserSettings(Guid? AdapterId = null, bool Initialized = false,
     bool AutoConnectWarp = true);
 
 public sealed record Assignment(Guid Adapter, DnsState State);

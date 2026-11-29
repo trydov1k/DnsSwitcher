@@ -10,15 +10,15 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(new UserSettings().AutoConnectWarp, "New settings enable auto-connect");
         Assert(JsonSerializer.Deserialize<UserSettings>("{}")?.AutoConnectWarp == true,
             "A saved file without the option uses the default");
-        Assert(JsonSerializer.Deserialize<UserSettings>("""{"AutoConnectWarp":false}""")?.AutoConnectWarp == false,
+        Assert(JsonSerializer.Deserialize<UserSettings>("""{"AutoConnectWarp":false,"UseDoh":false}""")?.AutoConnectWarp == false,
             "A saved opt-out stays off");
     })),
     ("Configuration keeps resolver order and parses DoH", () => Check(() =>
     {
         var servers = Configuration.ReadResolvers("// Group\n192.0.2.1 https://dns.example/dns-query\n192.0.2.2\n192.0.2.2 null");
         Assert(servers.Length == 2 && servers[0].Group == "Group", "Resolver order, groups and deduplication");
-        Assert(servers[0].EffectiveTemplate(true)?.Host == "dns.example", "DoH enabled");
-        Assert(servers[0].EffectiveTemplate(false) is null && servers[1].EffectiveTemplate(true) is null, "Plain DNS");
+        Assert(servers[0].Template?.Host == "dns.example", "DoH enabled");
+        Assert(servers[1].Template is null, "Plain DNS");
     })),
     ("Configuration rejects conflicting or invalid DNS entries", () => Check(() =>
     {
@@ -49,7 +49,7 @@ var tests = new (string Name, Func<Task> Run)[]
     {
         var configs = Configuration.ReadResolvers("192.0.2.5\n192.0.2.3\n192.0.2.2\n192.0.2.1 https://dns.example/query\n192.0.2.4");
         var probe = new ControlledProbe();
-        var report = await new Benchmark(probe).RunAsync(configs, ["chatgpt.com", "example.org"], true, default);
+        var report = await new Benchmark(probe).RunAsync(configs, ["chatgpt.com", "example.org"], default);
         Assert(report.Select(result => result.Resolver.Address.ToString())
             .SequenceEqual(["192.0.2.5", "192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"]), "Sorted results");
         Assert(report[0].Successful == 6 && report[0].Median == 15, "Counts and median");
@@ -57,12 +57,40 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(!report[^1].Eligible && report[^1].Sites.Last().Error == "HTTPS: HTTP 403.", "Required site gate");
         Assert(probe.DohCalls == 6, "Only the configured resolver uses DoH");
     }),
+    ("DoH is preferred and falls back as a whole when a required domain cannot resolve", async () =>
+    {
+        var resolver = Configuration.ReadResolvers("192.0.2.1 https://dns.example/query")[0];
+        var domains = new[] { "chatgpt.com", "example.org" };
+
+        var probe = new ProtocolProbe();
+        var result = (await new Benchmark(probe).RunAsync([resolver], domains, default)).Single();
+        Assert(result.Template == resolver.Template && result.Eligible && probe.Dns.Count == 6 && probe.Dns.All(doh => doh),
+            "Working DoH must pass without querying classic DNS");
+
+        probe = new ProtocolProbe(dohFails: true);
+        result = (await new Benchmark(probe).RunAsync([resolver], domains, default)).Single();
+        Assert(result.Template is null && result.Eligible && result.Successful == 6 && result.Attempts == 6,
+            "Only the working classic protocol contributes to the ranking");
+        Assert(probe.Dns.Count == 12 && probe.Dns.Take(6).All(doh => doh) &&
+            probe.Dns.Skip(6).All(doh => !doh), "Try DoH before rerunning all domains in classic DNS");
+        Assert(probe.Https.SequenceEqual([false, false]), "Web checks use the selected protocol");
+
+        probe = new ProtocolProbe(dohFails: true, plainFails: true);
+        result = (await new Benchmark(probe).RunAsync([resolver], domains, default, dnsOnly: true)).Single();
+        Assert(!result.Eligible && result.Template is null && probe.Https.Count == 0,
+            "Both unavailable protocols must fail before WARP");
+
+        probe = new ProtocolProbe(siteFails: true);
+        result = (await new Benchmark(probe).RunAsync([resolver], domains, default)).Single();
+        Assert(result.Template == resolver.Template && !result.Eligible && probe.Dns.Count == 6 && probe.Dns.All(doh => doh),
+            "An HTTP failure alone does not downgrade the working DNS protocol");
+    }),
     ("WARP ranking defers HTTPS and tries eligible DNS candidates in order", async () =>
     {
         var configs = Configuration.ReadResolvers("192.0.2.4\n192.0.2.1\n192.0.2.2");
         var probe = new ControlledProbe();
         var report = await new Benchmark(probe).RunAsync(configs, ["chatgpt.com", "example.org"],
-            false, default, dnsOnly: true);
+            default, dnsOnly: true);
         Assert(probe.HttpsCalls == 0 && report.All(candidate => candidate.Eligible),
             "A failed site without WARP cannot eliminate a candidate");
 
@@ -214,5 +242,27 @@ internal sealed class ControlledProbe : INetworkProbe
     {
         Interlocked.Increment(ref httpsCalls);
         return Task.FromResult(resolver.Address.GetAddressBytes()[3] == 4 && domain == "example.org" ? "HTTPS: HTTP 403." : null);
+    }
+}
+
+internal sealed class ProtocolProbe(bool dohFails = false, bool plainFails = false, bool siteFails = false) : INetworkProbe
+{
+    public List<bool> Dns { get; } = [];
+    public List<bool> Https { get; } = [];
+
+    public Task<DnsAttempt> ResolveAsync(Resolver resolver, Uri? template, string domain, CancellationToken cancellation)
+    {
+        var doh = template is not null;
+        Dns.Add(doh);
+        var failed = domain == "example.org" && (doh ? dohFails : plainFails);
+        return Task.FromResult<DnsAttempt>(failed
+            ? new([], 0, "Timeout") : new([IPAddress.Parse("198.51.100.1")], 10, null));
+    }
+
+    public Task<string?> CheckSiteAsync(Resolver resolver, Uri? template, string domain,
+        IReadOnlyList<IPAddress> addresses, CancellationToken cancellation)
+    {
+        Https.Add(template is not null);
+        return Task.FromResult(siteFails ? "HTTPS: HTTP 403." : null);
     }
 }

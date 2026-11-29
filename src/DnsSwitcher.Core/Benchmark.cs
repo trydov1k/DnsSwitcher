@@ -40,7 +40,7 @@ public interface INetworkProbe
 
 public sealed class Benchmark(INetworkProbe probe)
 {
-    public async Task<ResolverResult[]> RunAsync(Resolver[] resolvers, string[] domains, bool useDoh,
+    public async Task<ResolverResult[]> RunAsync(Resolver[] resolvers, string[] domains,
         CancellationToken cancellation, bool dnsOnly = false)
     {
         var results = new ResolverResult[resolvers.Length];
@@ -51,18 +51,26 @@ public sealed class Benchmark(INetworkProbe probe)
         }, async (index, token) =>
         {
             var resolver = resolvers[index];
-            var template = resolver.EffectiveTemplate(useDoh);
-            var sites = new List<SiteResult>();
-            foreach (var domain in domains)
+            var template = resolver.Template;
+            var sites = await ResolveSitesAsync(resolver, template, domains, token);
+            if (template is not null && sites.Any(site => !site.Succeeded))
             {
-                var attempts = new List<DnsAttempt>();
-                for (var attempt = 0; attempt < 3; attempt++)
-                    attempts.Add(await probe.ResolveAsync(resolver, template, domain, token));
+                template = null;
+                sites = await ResolveSitesAsync(resolver, template, domains, token);
+            }
 
-                var addresses = attempts.SelectMany(attempt => attempt.Addresses).Distinct().ToArray();
-                var error = addresses.Length == 0 ? "Нет IPv4-ответа DNS."
-                    : dnsOnly ? null : await probe.CheckSiteAsync(resolver, template, domain, addresses, token);
-                sites.Add(new(domain, attempts, error));
+            if (!dnsOnly)
+            {
+                for (var siteIndex = 0; siteIndex < sites.Length; siteIndex++)
+                {
+                    var site = sites[siteIndex];
+                    if (!site.Succeeded)
+                        continue;
+
+                    var addresses = site.Attempts.SelectMany(attempt => attempt.Addresses).Distinct().ToArray();
+                    var error = await probe.CheckSiteAsync(resolver, template, site.Domain, addresses, token);
+                    sites[siteIndex] = site with { Error = error };
+                }
             }
 
             results[index] = new(resolver, template, index, sites);
@@ -73,5 +81,22 @@ public sealed class Benchmark(INetworkProbe probe)
             .ThenBy(result => result.Median)
             .ThenBy(result => result.Position)
             .ToArray();
+    }
+
+    private async Task<SiteResult[]> ResolveSitesAsync(Resolver resolver, Uri? template, string[] domains,
+        CancellationToken cancellation)
+    {
+        var sites = new List<SiteResult>(domains.Length);
+        foreach (var domain in domains)
+        {
+            var attempts = new List<DnsAttempt>(3);
+            for (var attempt = 0; attempt < 3; attempt++)
+                attempts.Add(await probe.ResolveAsync(resolver, template, domain, cancellation));
+
+            var error = attempts.Any(attempt => attempt.Succeeded) ? null : "Нет IPv4-ответа DNS.";
+            sites.Add(new(domain, attempts, error));
+        }
+
+        return sites.ToArray();
     }
 }

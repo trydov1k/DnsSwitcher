@@ -6,7 +6,7 @@ namespace DnsSwitcher.App;
 
 internal sealed class SettingsPage : TabPage
 {
-    public SettingsPage(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences) : base("Настройки")
+    public SettingsPage(UserSettings settings, Action<Guid, bool, bool> savePreferences) : base("Настройки")
     {
         var tabs = new TabControl { Dock = DockStyle.Fill };
         tabs.TabPages.Add(General(settings, savePreferences));
@@ -15,7 +15,7 @@ internal sealed class SettingsPage : TabPage
         Controls.Add(tabs);
     }
 
-    private static TabPage General(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences)
+    private static TabPage General(UserSettings settings, Action<Guid, bool, bool> savePreferences)
     {
         var page = new TabPage("Основные");
         var layout = new FlowLayoutPanel
@@ -24,7 +24,6 @@ internal sealed class SettingsPage : TabPage
         };
         var adapter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 430 };
         var auto = new CheckBox { Text = "Запускать при входе в Windows", AutoSize = true };
-        var doh = new CheckBox { Text = "Использовать DNS по протоколу HTTPS", AutoSize = true };
         var warp = new CheckBox
         {
             Text = "Автоматически подключать WARP", AutoSize = true, Checked = settings.AutoConnectWarp
@@ -51,7 +50,6 @@ internal sealed class SettingsPage : TabPage
             message.Text = error.Message;
         }
 
-        doh.Checked = settings.UseDoh;
         save.Enabled = adapter.SelectedItem is Adapter;
         adapter.SelectedIndexChanged += (_, _) => save.Enabled = adapter.SelectedItem is Adapter;
         adapter.DropDown += (_, _) =>
@@ -66,7 +64,7 @@ internal sealed class SettingsPage : TabPage
 
             try
             {
-                savePreferences(item.Id, doh.Checked, auto.Checked, warp.Checked);
+                savePreferences(item.Id, auto.Checked, warp.Checked);
                 message.Text = "Настройки сохранены.";
             }
             catch (Exception error)
@@ -74,7 +72,7 @@ internal sealed class SettingsPage : TabPage
                 message.Text = error.Message;
             }
         };
-        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, doh, warp, save, message]);
+        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, warp, save, message]);
         page.Controls.Add(layout);
         return page;
     }

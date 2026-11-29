@@ -4,10 +4,7 @@ using System.Net.Sockets;
 
 namespace DnsSwitcher.Core;
 
-public sealed record Resolver(IPAddress Address, Uri? Template, string Group)
-{
-    public Uri? EffectiveTemplate(bool useDoh) => useDoh ? Template : null;
-}
+public sealed record Resolver(IPAddress Address, Uri? Template, string Group);
 
 public static class Configuration
 {

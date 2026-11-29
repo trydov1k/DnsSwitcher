@@ -137,7 +137,7 @@ internal sealed class TrayApplication : ApplicationContext
             try
             {
                 report = await new Benchmark(new NetworkProbe(network))
-                    .RunAsync(resolvers, domains, settings.UseDoh, disconnected.Token, dnsOnly: settings.AutoConnectWarp);
+                    .RunAsync(resolvers, domains, disconnected.Token, dnsOnly: settings.AutoConnectWarp);
             }
             catch (OperationCanceledException) when (!lifetime.IsCancellationRequested && disconnected.IsCancellationRequested)
             {
@@ -377,7 +377,7 @@ internal sealed class TrayApplication : ApplicationContext
         _ => "Не удалось изменить настройки DNS."
     };
 
-    private void SavePreferences(Guid adapter, bool useDoh, bool autoRun, bool autoConnectWarp)
+    private void SavePreferences(Guid adapter, bool autoRun, bool autoConnectWarp)
     {
         if (adapter != settings.AdapterId && SwitchJournal.Read().Applied is { } prior &&
             NetworkBinding.List().Any(item => item.Id == prior.Adapter) &&
@@ -388,7 +388,7 @@ internal sealed class TrayApplication : ApplicationContext
         StartupRegistration.SetEnabled(autoRun);
         try
         {
-            var updated = settings with { AdapterId = adapter, UseDoh = useDoh, AutoConnectWarp = autoConnectWarp };
+            var updated = settings with { AdapterId = adapter, AutoConnectWarp = autoConnectWarp };
             LocalFiles.SaveSettings(updated);
             settings = updated;
         }

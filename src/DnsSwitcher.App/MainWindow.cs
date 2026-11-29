@@ -24,7 +24,7 @@ internal sealed class MainWindow : Form
     private readonly Dictionary<(int Position, string Domain), string?> warpResults = [];
     private bool dnsOnly;
 
-    public MainWindow(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences,
+    public MainWindow(UserSettings settings, Action<Guid, bool, bool> savePreferences,
         Func<Task> checkDns, Action openDirectory, Action cancelCheck)
     {
         Text = "DnsSwitcher";
