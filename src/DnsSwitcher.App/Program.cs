@@ -32,6 +32,9 @@ internal sealed class TrayApplication : ApplicationContext
 {
     private readonly ContextMenuStrip menu = new();
     private readonly NotifyIcon icon;
+    private readonly Icon applicationIcon = LoadIcon("dns-on.ico", SystemInformation.IconSize);
+    private readonly Icon trayOnIcon = LoadIcon("dns-on.ico", SystemInformation.SmallIconSize);
+    private readonly Icon trayOffIcon = LoadIcon("dns-off.ico", SystemInformation.SmallIconSize);
     private readonly ToolStripMenuItem adapter = new() { Enabled = false };
     private readonly ToolStripMenuItem status = new() { Enabled = false };
     private readonly ToolStripMenuItem enable;
@@ -50,7 +53,10 @@ internal sealed class TrayApplication : ApplicationContext
     public TrayApplication(UserSettings settings)
     {
         this.settings = settings;
-        results = new(() => RunAsync(Operation.Check), EditSettings, OpenDirectory, () => operation?.Cancel());
+        results = new(() => RunAsync(Operation.Check), EditSettings, OpenDirectory, () => operation?.Cancel())
+        {
+            Icon = applicationIcon
+        };
         enable = new("Подключить", null, async (_, _) => await RunAsync(Operation.Enable));
         disable = new("Отключить", null, async (_, _) => await RunAsync(Operation.Disable));
         exit = new("Выход", null, (_, _) => ExitThread());
@@ -65,7 +71,7 @@ internal sealed class TrayApplication : ApplicationContext
         menu.Closed += (_, _) => statusRefresh?.Cancel();
         icon = new NotifyIcon
         {
-            Icon = SystemIcons.Application, Text = "DnsSwitcher", ContextMenuStrip = menu, Visible = true
+            Icon = trayOffIcon, Text = "DnsSwitcher", ContextMenuStrip = menu
         };
         icon.MouseClick += (_, args) =>
         {
@@ -74,6 +80,7 @@ internal sealed class TrayApplication : ApplicationContext
         };
 
         RefreshState();
+        icon.Visible = true;
         UpdateControls();
         if (settings.AdapterId is null)
         {
@@ -394,7 +401,7 @@ internal sealed class TrayApplication : ApplicationContext
         UpdateControls();
         try
         {
-            using var window = new SettingsWindow(settings, SavePreferences);
+            using var window = new SettingsWindow(settings, SavePreferences) { Icon = applicationIcon };
             window.ShowDialog(results.Visible ? results : null);
         }
         catch (Exception error)
@@ -437,12 +444,14 @@ internal sealed class TrayApplication : ApplicationContext
         adapter.Text = adapterName is null ? "Адаптер не выбран" : $"Адаптер: {adapterName}";
         status.ToolTipText = null;
         dnsStatus = "—";
+        var connected = false;
         if (settings.AdapterId is { } id && adapterName is not null)
         {
             try
             {
                 var actual = WindowsDns.Read(id);
                 var journal = SwitchJournal.Read();
+                connected = journal.IsAppliedTo(id, actual);
                 dnsStatus = actual.Describe() +
                     (journal.Pending is null && journal.Trial is null ? "" : " · незавершённое переключение");
             }
@@ -452,7 +461,17 @@ internal sealed class TrayApplication : ApplicationContext
                 status.ToolTipText = error.Message;
             }
         }
+        var trayIcon = connected ? trayOnIcon : trayOffIcon;
+        if (icon.Icon != trayIcon)
+            icon.Icon = trayIcon;
         UpdateStatusText();
+    }
+
+    private static Icon LoadIcon(string resourceName, Size size)
+    {
+        using var stream = typeof(TrayApplication).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Не удалось загрузить иконку {resourceName}.");
+        return new Icon(stream, size);
     }
 
     private async Task RefreshWarpStatusAsync()
@@ -531,6 +550,9 @@ internal sealed class TrayApplication : ApplicationContext
             icon.Dispose();
             menu.Dispose();
             results.Dispose();
+            trayOnIcon.Dispose();
+            trayOffIcon.Dispose();
+            applicationIcon.Dispose();
         }
         base.Dispose(disposing);
     }

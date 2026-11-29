@@ -3,6 +3,11 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Assets/dns-on.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/dns-on.ico" LogicalName="dns-on.ico" />
+    <EmbeddedResource Include="Assets/dns-off.ico" LogicalName="dns-off.ico" />
+  </ItemGroup>
   <ItemGroup><ProjectReference Include="../DnsSwitcher.Infrastructure/DnsSwitcher.Infrastructure.csproj" /></ItemGroup>
 </Project>

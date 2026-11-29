@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <defs>
+    <linearGradient id="tile" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1555AD"/>
+      <stop offset="100%" stop-color="#114DA1"/>
+    </linearGradient>
+  </defs>
+  <rect x="124" y="143" width="1004" height="990" rx="154" fill="url(#tile)"/>
+  <g fill="none" stroke="#FCFCFD" stroke-width="44">
+    <ellipse cx="624" cy="636" rx="303" ry="306"/>
+    <path d="M625 335 C548 371 495 492 495 636
+             C495 780 548 901 625 937
+             C702 901 751 780 751 636
+             C751 492 702 371 625 335 Z"/>
+    <path d="M321 636 H927"/>
+  </g>
+</svg>

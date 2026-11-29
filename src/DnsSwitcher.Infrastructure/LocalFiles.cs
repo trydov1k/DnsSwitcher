@@ -81,6 +81,10 @@ public sealed record SwitchJournal(Assignment? Applied = null, PendingChange? Pe
 {
     private static string PathToFile => Path.Combine(AppContext.BaseDirectory, "state", "switch.json");
 
+    public bool IsAppliedTo(Guid adapter, DnsState current) =>
+        Pending is null && Trial is null && current.Servers.Length > 0 &&
+        Applied is { } assignment && assignment.Adapter == adapter && current.Matches(assignment.State);
+
     public static SwitchJournal Read() => File.Exists(PathToFile)
         ? JsonSerializer.Deserialize<SwitchJournal>(LocalFiles.ReadText(PathToFile)) ?? new()
         : new();

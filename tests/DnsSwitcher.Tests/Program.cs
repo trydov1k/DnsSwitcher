@@ -99,6 +99,20 @@ var tests = new (string Name, Func<Task> Run)[]
         Assert(await warp.DisconnectIfInstalledAsync(default), "An already stopped client succeeds");
         Assert(calls.SequenceEqual(["status"]), "An already stopped client receives no disconnect command");
     }),
+    ("The active tray icon represents applied and still effective DNS", () => Check(() =>
+    {
+        var adapter = Guid.NewGuid();
+        var active = DnsState.Manual("192.0.2.1", null);
+        var journal = new SwitchJournal(new Assignment(adapter, active));
+
+        Assert(journal.IsAppliedTo(adapter, active), "An effective assignment is active");
+        Assert(!journal.IsAppliedTo(Guid.NewGuid(), active), "Another adapter does not count");
+        Assert(!journal.IsAppliedTo(adapter, DnsState.Automatic), "Automatic DNS is inactive");
+        Assert(!journal.IsAppliedTo(adapter, DnsState.Manual("192.0.2.1", "https://dns.example/query")),
+            "An externally changed DoH mode no longer matches the assignment");
+        Assert(!(journal with { Trial = new TrialChange(adapter, DnsState.Automatic, null) }).IsAppliedTo(adapter, active),
+            "A trial must succeed before the tray icon changes");
+    })),
     ("Unencrypted and encrypted Windows DNS states are distinct", () => Check(() =>
     {
         var classic = DnsState.Manual("192.0.2.1", null);
