@@ -39,7 +39,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem enable;
     private readonly ToolStripMenuItem disable;
     private readonly ToolStripMenuItem exit;
-    private readonly StatusWindow results;
+    private readonly MainWindow results;
     private UserSettings settings;
     private CancellationTokenSource? operation;
     private string? adapterName;
@@ -47,12 +47,11 @@ internal sealed class TrayApplication : ApplicationContext
     private string? warpStatus;
     private CancellationTokenSource? statusRefresh;
     private bool writing;
-    private bool editingSettings;
 
     public TrayApplication(UserSettings settings)
     {
         this.settings = settings;
-        results = new(() => RunAsync(Operation.Check), EditSettings, OpenDirectory, () => operation?.Cancel())
+        results = new(settings, SavePreferences, () => RunAsync(Operation.Check), OpenDirectory, () => operation?.Cancel())
         {
             Icon = applicationIcon
         };
@@ -87,7 +86,8 @@ internal sealed class TrayApplication : ApplicationContext
             firstRun.Tick += (_, _) =>
             {
                 firstRun.Dispose();
-                EditSettings();
+                results.SelectSettings();
+                ShowResults();
             };
             firstRun.Start();
         }
@@ -95,7 +95,7 @@ internal sealed class TrayApplication : ApplicationContext
 
     private async Task RunAsync(Operation action)
     {
-        if (operation is not null || editingSettings)
+        if (operation is not null)
             return;
 
         using var lifetime = new CancellationTokenSource();
@@ -377,30 +377,6 @@ internal sealed class TrayApplication : ApplicationContext
         _ => "Не удалось изменить настройки DNS."
     };
 
-    private void EditSettings()
-    {
-        if (operation is not null || editingSettings)
-            return;
-
-        editingSettings = true;
-        UpdateControls();
-        try
-        {
-            using var window = new SettingsWindow(settings, SavePreferences) { Icon = applicationIcon };
-            window.ShowDialog(results.Visible ? results : null);
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(error.Message, "Настройки DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-        finally
-        {
-            editingSettings = false;
-            RefreshState();
-            UpdateControls();
-        }
-    }
-
     private void SavePreferences(Guid adapter, bool useDoh, bool autoRun, bool autoConnectWarp)
     {
         if (adapter != settings.AdapterId && SwitchJournal.Read().Applied is { } prior &&
@@ -421,6 +397,9 @@ internal sealed class TrayApplication : ApplicationContext
             StartupRegistration.SetEnabled(previous);
             throw;
         }
+
+        RefreshState();
+        UpdateControls();
     }
 
     private void RefreshState()
@@ -494,7 +473,7 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void UpdateControls()
     {
-        var idle = operation is null && !editingSettings;
+        var idle = operation is null;
         var canCheck = idle && adapterName is not null;
         enable.Enabled = canCheck;
         disable.Enabled = exit.Enabled = idle;

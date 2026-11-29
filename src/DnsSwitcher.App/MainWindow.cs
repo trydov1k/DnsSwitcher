@@ -1,12 +1,14 @@
 using DnsSwitcher.Core;
+using DnsSwitcher.Infrastructure;
 
 namespace DnsSwitcher.App;
 
-internal sealed class StatusWindow : Form
+internal sealed class MainWindow : Form
 {
     private readonly Label note = new() { AutoSize = true, Padding = new(8), Dock = DockStyle.Fill };
     private readonly Button check = new() { Text = "Проверить DNS", AutoSize = true };
-    private readonly Button settings = new() { Text = "Настройки", AutoSize = true };
+    private readonly TabControl pages = new() { Dock = DockStyle.Fill };
+    private readonly SettingsPage settingsPage;
     private readonly Button cancel = new() { Text = "Отменить замер", AutoSize = true, Visible = false };
     private readonly DataGridView grid = new()
     {
@@ -22,7 +24,8 @@ internal sealed class StatusWindow : Form
     private readonly Dictionary<(int Position, string Domain), string?> warpResults = [];
     private bool dnsOnly;
 
-    public StatusWindow(Func<Task> checkDns, Action editSettings, Action openDirectory, Action cancelCheck)
+    public MainWindow(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences,
+        Func<Task> checkDns, Action openDirectory, Action cancelCheck)
     {
         Text = "DnsSwitcher";
         MinimumSize = new(620, 400);
@@ -41,7 +44,6 @@ internal sealed class StatusWindow : Form
         split.Panel1.Controls.Add(grid);
         split.Panel2.Controls.Add(details);
         check.Click += async (_, _) => await checkDns();
-        settings.Click += (_, _) => editSettings();
         cancel.Click += (_, _) => cancelCheck();
         var folder = new Button { Text = "Открыть папку конфигурации", AutoSize = true };
         folder.Click += (_, _) => openDirectory();
@@ -49,7 +51,7 @@ internal sealed class StatusWindow : Form
         {
             AutoSize = true, Dock = DockStyle.Fill, Padding = new(8, 6, 8, 2)
         };
-        actions.Controls.AddRange([check, settings, folder, cancel]);
+        actions.Controls.AddRange([check, folder, cancel]);
 
         var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -58,8 +60,22 @@ internal sealed class StatusWindow : Form
         layout.Controls.Add(actions, 0, 0);
         layout.Controls.Add(note, 0, 1);
         layout.Controls.Add(split, 0, 2);
-        Controls.Add(layout);
-        Shown += (_, _) => split.SplitterDistance = split.Height / 2;
+        var resultsPage = new TabPage("Проверка DNS");
+        resultsPage.Controls.Add(layout);
+        settingsPage = new SettingsPage(settings, savePreferences);
+        pages.TabPages.Add(resultsPage);
+        pages.TabPages.Add(settingsPage);
+        Controls.Add(pages);
+        // The results page can be hidden on the first launch.
+        void SetInitialSplitterDistance(object? sender, EventArgs args)
+        {
+            if (!split.Visible || split.Height < split.Panel1MinSize + split.Panel2MinSize + split.SplitterWidth)
+                return;
+
+            split.SplitterDistance = split.Height / 2;
+            split.VisibleChanged -= SetInitialSplitterDistance;
+        }
+        split.VisibleChanged += SetInitialSplitterDistance;
         FormClosing += (_, args) =>
         {
             if (args.CloseReason == CloseReason.UserClosing)
@@ -71,10 +87,12 @@ internal sealed class StatusWindow : Form
         SetNote("Результаты появятся после проверки DNS.");
     }
 
+    public void SelectSettings() => pages.SelectedTab = settingsPage;
+
     public void UpdateActions(bool canCheck, bool canEditSettings, bool canCancel)
     {
         check.Enabled = canCheck;
-        settings.Enabled = canEditSettings;
+        settingsPage.Enabled = canEditSettings;
         cancel.Visible = canCancel;
     }
 

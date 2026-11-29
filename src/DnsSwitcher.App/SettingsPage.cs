@@ -4,14 +4,10 @@ using DnsSwitcher.Infrastructure;
 
 namespace DnsSwitcher.App;
 
-internal sealed class SettingsWindow : Form
+internal sealed class SettingsPage : TabPage
 {
-    public SettingsWindow(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences)
+    public SettingsPage(UserSettings settings, Action<Guid, bool, bool, bool> savePreferences) : base("Настройки")
     {
-        Text = "DnsSwitcher — настройки";
-        MinimumSize = new(615, 405);
-        Size = new(795, 490);
-        StartPosition = FormStartPosition.CenterScreen;
         var tabs = new TabControl { Dock = DockStyle.Fill };
         tabs.TabPages.Add(General(settings, savePreferences));
         tabs.TabPages.Add(new ListEditor(true));
@@ -35,12 +31,34 @@ internal sealed class SettingsWindow : Form
         };
         var save = new Button { Text = "Сохранить", AutoSize = true, Margin = new(0, 12, 4, 4) };
 
-        adapter.Items.AddRange(NetworkBinding.List());
-        adapter.SelectedItem = adapter.Items.Cast<Adapter>().FirstOrDefault(item => item.Id == settings.AdapterId);
-        auto.Checked = StartupRegistration.IsEnabled();
+        var message = new Label { AutoSize = true, MaximumSize = new(510, 0) };
+
+        void LoadAdapters(Guid? selected)
+        {
+            var available = NetworkBinding.List();
+            adapter.Items.Clear();
+            adapter.Items.AddRange(available);
+            adapter.SelectedItem = available.FirstOrDefault(item => item.Id == selected);
+        }
+
+        try
+        {
+            LoadAdapters(settings.AdapterId);
+            auto.Checked = StartupRegistration.IsEnabled();
+        }
+        catch (Exception error)
+        {
+            message.Text = error.Message;
+        }
+
         doh.Checked = settings.UseDoh;
         save.Enabled = adapter.SelectedItem is Adapter;
         adapter.SelectedIndexChanged += (_, _) => save.Enabled = adapter.SelectedItem is Adapter;
+        adapter.DropDown += (_, _) =>
+        {
+            try { LoadAdapters((adapter.SelectedItem as Adapter)?.Id); }
+            catch (Exception error) { message.Text = error.Message; }
+        };
         save.Click += (_, _) =>
         {
             if (adapter.SelectedItem is not Adapter item)
@@ -49,14 +67,14 @@ internal sealed class SettingsWindow : Form
             try
             {
                 savePreferences(item.Id, doh.Checked, auto.Checked, warp.Checked);
-                MessageBox.Show("Настройки сохранены.", "DnsSwitcher");
+                message.Text = "Настройки сохранены.";
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                message.Text = error.Message;
             }
         };
-        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, doh, warp, save]);
+        layout.Controls.AddRange([new Label { Text = "Сетевой адаптер", AutoSize = true }, adapter, auto, doh, warp, save, message]);
         page.Controls.Add(layout);
         return page;
     }
@@ -84,6 +102,7 @@ internal sealed class ListEditor : TabPage
     private readonly Button remove;
     private readonly Button? up;
     private readonly Button? down;
+    private string? loadedText;
 
     public ListEditor(bool resolvers) : base(resolvers ? "DNS-серверы" : "Проверяемые сайты")
     {
@@ -137,7 +156,6 @@ internal sealed class ListEditor : TabPage
             catch (Exception error)
             {
                 note.Text = error.Message;
-                MessageBox.Show(error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
         buttons.Controls.Add(button);
@@ -149,7 +167,8 @@ internal sealed class ListEditor : TabPage
         string text;
         try
         {
-            text = File.Exists(path) ? LocalFiles.ReadText(path) : "";
+            text = ReadText();
+            loadedText = text;
         }
         catch (Exception error)
         {
@@ -170,6 +189,8 @@ internal sealed class ListEditor : TabPage
             note.Text = $"Исправьте файл в редакторе. {error.Message}";
         }
     }
+
+    private string ReadText() => File.Exists(path) ? LocalFiles.ReadText(path) : "";
 
     private void LoadGrid(string input)
     {
@@ -209,7 +230,11 @@ internal sealed class ListEditor : TabPage
         else
             Configuration.ReadDomains(text);
 
+        if (!string.Equals(ReadText(), loadedText, StringComparison.Ordinal))
+            throw new InvalidOperationException("Файл изменился вне приложения. Нажмите «Отмена», чтобы перечитать его.");
+
         LocalFiles.Save(path, text);
+        loadedText = text;
         LoadGrid(text);
         SwitchEditor(false);
         note.Text = "Список сохранён. Изменения вступят в силу при следующем замере.";
