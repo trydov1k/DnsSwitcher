@@ -33,36 +33,45 @@ internal sealed class ZapretInstallation
 
     public static (bool Running, string? Strategy) ReadStatus()
     {
-        using var service = new ServiceController("zapret");
-        bool running;
-        try
-        {
-            running = service.Status != ServiceControllerStatus.Stopped;
-        }
-        catch (InvalidOperationException error) when (error.InnerException is Win32Exception { NativeErrorCode: 1060 })
-        {
-            running = false;
-        }
-
-        if (running)
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
-            return (true, key?.GetValue("zapret-discord-youtube") as string);
-        }
-
         var processes = Process.GetProcessesByName("winws");
         try
         {
+            if (processes.Length == 0)
+                return (false, null);
+
             const string prefix = "zapret: ";
-            var title = processes.Select(process => process.MainWindowTitle)
+            var title = processes.Select(ReadWindowTitle)
                 .FirstOrDefault(value => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-            return (processes.Length != 0, title?[prefix.Length..]);
+            return (true, ReadRunningServiceStrategy() ?? title?[prefix.Length..]);
         }
         finally
         {
             foreach (var process in processes)
                 process.Dispose();
         }
+    }
+
+    private static string? ReadRunningServiceStrategy()
+    {
+        using var service = new ServiceController("zapret");
+        try
+        {
+            if (service.Status != ServiceControllerStatus.Running)
+                return null;
+        }
+        catch (InvalidOperationException error) when (error.InnerException is Win32Exception { NativeErrorCode: 1060 })
+        {
+            return null;
+        }
+
+        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
+        return key?.GetValue("zapret-discord-youtube") as string;
+    }
+
+    private static string ReadWindowTitle(Process process)
+    {
+        try { return process.MainWindowTitle; }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception) { return ""; }
     }
 
     private string[] Configurations() => Directory.GetFiles(DirectoryPath, "*.bat")
@@ -203,13 +212,10 @@ internal sealed class ZapretInstallation
                 if (!ReadStatus().Running)
                     return;
             }
-            else
-            {
-                var state = ReadStatus();
-                if (state.Running && string.Equals(state.Strategy, Path.GetFileNameWithoutExtension(strategy),
-                        StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
+            else if (ReadStatus().Running &&
+                string.Equals(ReadRunningServiceStrategy(), Path.GetFileNameWithoutExtension(strategy),
+                    StringComparison.OrdinalIgnoreCase))
+                return;
 
             await Task.Delay(250, cancellation);
         }

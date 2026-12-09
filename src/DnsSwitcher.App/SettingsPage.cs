@@ -6,15 +6,18 @@ namespace DnsSwitcher.App;
 
 internal sealed class SettingsPage : TabPage
 {
+    private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
+
     public SettingsPage(UserSettings settings, Action<Guid, bool, bool> savePreferences, Action openDirectory)
         : base("Настройки")
     {
-        var tabs = new TabControl { Dock = DockStyle.Fill };
         tabs.TabPages.Add(General(settings, savePreferences, openDirectory));
         tabs.TabPages.Add(new ListEditor(true));
         tabs.TabPages.Add(new ListEditor(false));
         Controls.Add(tabs);
     }
+
+    public void SelectGeneral() => tabs.SelectedIndex = 0;
 
     private static TabPage General(UserSettings settings, Action<Guid, bool, bool> savePreferences, Action openDirectory)
     {
@@ -32,6 +35,7 @@ internal sealed class SettingsPage : TabPage
         var save = new Button { Text = "Сохранить", AutoSize = true, Margin = new(0, 12, 4, 4) };
 
         var message = new Label { AutoSize = true, MaximumSize = new(510, 0) };
+        var savedAdapterId = settings.AdapterId;
 
         void LoadAdapters(Guid? selected)
         {
@@ -52,7 +56,14 @@ internal sealed class SettingsPage : TabPage
         }
 
         save.Enabled = adapter.SelectedItem is Adapter;
-        adapter.SelectedIndexChanged += (_, _) => save.Enabled = adapter.SelectedItem is Adapter;
+        adapter.SelectedIndexChanged += (_, _) =>
+        {
+            var selected = adapter.SelectedItem as Adapter;
+            save.Enabled = selected is not null;
+            message.Text = selected is not null && selected.Id != savedAdapterId
+                ? "Выбор адаптера ещё не сохранён. Нажмите «Сохранить»."
+                : "";
+        };
         adapter.DropDown += (_, _) =>
         {
             try { LoadAdapters((adapter.SelectedItem as Adapter)?.Id); }
@@ -66,6 +77,7 @@ internal sealed class SettingsPage : TabPage
             try
             {
                 savePreferences(item.Id, auto.Checked, warp.Checked);
+                savedAdapterId = item.Id;
                 message.Text = "Настройки сохранены.";
             }
             catch (Exception error)

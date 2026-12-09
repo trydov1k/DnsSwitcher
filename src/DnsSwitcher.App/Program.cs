@@ -65,12 +65,18 @@ internal sealed class TrayApplication : ApplicationContext
     private string dnsStatus = "";
     private string? warpStatus;
     private CancellationTokenSource? statusRefresh;
+    private NetworkBinding? reportNetwork;
     private bool writing;
+
+    private string? AdapterIssue => adapterName is not null ? null : settings.AdapterId is null
+        ? "Сетевой адаптер не настроен. Выберите адаптер в настройках и нажмите «Сохранить»."
+        : "Сохранённый сетевой адаптер недоступен. Выберите доступный адаптер и нажмите «Сохранить».";
 
     public TrayApplication(UserSettings settings)
     {
         this.settings = settings;
-        results = new(settings, SavePreferences, () => RunAsync(Operation.Check), OpenDirectory, () => operation?.Cancel(),
+        results = new(settings, SavePreferences, withWarp => RunAsync(Operation.Check, withWarp),
+            candidate => RunAsync(Operation.ConnectSelected, selected: candidate), OpenDirectory, () => operation?.Cancel(),
             SaveZapretDirectory, RunZapretAsync)
         {
             Icon = applicationIcon
@@ -113,14 +119,26 @@ internal sealed class TrayApplication : ApplicationContext
         }
     }
 
-    private async Task RunAsync(Operation action)
+    private async Task RunAsync(Operation action, bool checkWithWarp = false, ResolverResult? selected = null)
     {
         if (operation is not null)
             return;
 
+        if (action != Operation.Disable)
+        {
+            RefreshState();
+            if (AdapterIssue is { } issue)
+            {
+                results.SelectSettings();
+                ShowResults();
+                MessageBox.Show(results, issue, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
+
         using var lifetime = new CancellationTokenSource();
         operation = lifetime;
-        writing = action == Operation.Disable;
+        writing = action is Operation.Disable or Operation.ConnectSelected;
         try
         {
             UpdateControls();
@@ -134,9 +152,22 @@ internal sealed class TrayApplication : ApplicationContext
                 return;
 
             var resolvers = Configuration.ReadResolvers(LocalFiles.ReadText(LocalFiles.DnsPath));
+            if (action == Operation.ConnectSelected && selected is not null)
+            {
+                if (reportNetwork is not { } checkedNetwork || checkedNetwork.AdapterId != id || !checkedNetwork.IsCurrent())
+                    throw new InvalidOperationException("Подключение изменилось. Повторите замер.");
+                if (!resolvers.Any(resolver => resolver.Enabled && resolver.Address.Equals(selected.Resolver.Address) &&
+                        resolver.Template == selected.Resolver.Template))
+                    throw new InvalidOperationException("Запись DNS изменилась. Повторите замер.");
+
+                await ApplyResolverAsync(checkedNetwork, selected);
+                return;
+            }
+
             if (resolvers.All(resolver => !resolver.Enabled))
             {
                 const string message = "Все DNS-серверы выключены. Включите хотя бы один в настройках.";
+                reportNetwork = null;
                 results.LoadReport(adapterName ?? id.ToString(), resolvers.Select(ResolverResult.Skipped).ToArray());
                 results.SetNote(message);
                 if (action == Operation.Enable)
@@ -145,6 +176,13 @@ internal sealed class TrayApplication : ApplicationContext
             }
 
             var domains = Configuration.ReadDomains(LocalFiles.ReadText(LocalFiles.SitesPath));
+            var useWarp = action == Operation.Check ? checkWithWarp : settings.AutoConnectWarp;
+            if (action == Operation.Check && !useWarp)
+            {
+                results.SetNote("Проверяем, что Cloudflare WARP отключён…");
+                await new WarpClient().DisconnectIfInstalledAsync(lifetime.Token);
+            }
+
             var network = NetworkBinding.Capture(id);
             using var disconnected = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             void CheckNetwork(object? sender, EventArgs args)
@@ -167,7 +205,7 @@ internal sealed class TrayApplication : ApplicationContext
             try
             {
                 report = await new Benchmark(new NetworkProbe(network))
-                    .RunAsync(resolvers, domains, disconnected.Token, dnsOnly: settings.AutoConnectWarp);
+                    .RunAsync(resolvers, domains, disconnected.Token, dnsOnly: useWarp);
             }
             catch (OperationCanceledException) when (!lifetime.IsCancellationRequested && disconnected.IsCancellationRequested)
             {
@@ -184,7 +222,8 @@ internal sealed class TrayApplication : ApplicationContext
                 throw new InvalidOperationException("Подключение изменилось. Повторите замер.");
 
             var winner = report.FirstOrDefault(item => item.Eligible);
-            results.LoadReport(adapterName ?? id.ToString(), report, dnsOnly: settings.AutoConnectWarp);
+            reportNetwork = network;
+            results.LoadReport(adapterName ?? id.ToString(), report, dnsOnly: useWarp);
             if (winner is null)
             {
                 if (action == Operation.Enable)
@@ -192,7 +231,7 @@ internal sealed class TrayApplication : ApplicationContext
                 return;
             }
 
-            if (settings.AutoConnectWarp)
+            if (useWarp)
             {
                 await RunWithWarpAsync(network, report, keepWinner: action == Operation.Enable, lifetime.Token);
                 return;
@@ -201,10 +240,7 @@ internal sealed class TrayApplication : ApplicationContext
             if (action == Operation.Check)
                 return;
 
-            await ApplyAsync("apply", [id.ToString(), winner.Resolver.Address.ToString(),
-                winner.Template?.AbsoluteUri ?? "null", network.Fingerprint]);
-            results.SetNote($"Назначен DNS {winner.Resolver.Address}.");
-            Notify($"Назначен DNS {winner.Resolver.Address}.");
+            await ApplyResolverAsync(network, winner);
         }
         catch (OperationCanceledException)
         {
@@ -214,7 +250,7 @@ internal sealed class TrayApplication : ApplicationContext
         catch (Exception error)
         {
             results.SetNote(error.Message);
-            if (action == Operation.Enable)
+            if (action is Operation.Enable or Operation.ConnectSelected)
                 Notify("Не удалось подключиться. Подробности доступны в главном окне.", ToolTipIcon.Warning);
             else if (action == Operation.Disable)
                 MessageBox.Show(error.Message, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -241,6 +277,16 @@ internal sealed class TrayApplication : ApplicationContext
             RefreshState();
             UpdateControls();
         }
+    }
+
+    private async Task ApplyResolverAsync(NetworkBinding network, ResolverResult resolver)
+    {
+        var address = resolver.Resolver.Address.ToString();
+        await ApplyAsync("apply", [network.AdapterId.ToString(), address,
+            resolver.Template?.AbsoluteUri ?? "null", network.Fingerprint]);
+        var message = $"Назначен DNS {address}.";
+        results.SetNote(message);
+        Notify(message);
     }
 
     private void SaveZapretDirectory(string directory)
@@ -454,7 +500,9 @@ internal sealed class TrayApplication : ApplicationContext
     private void RefreshState()
     {
         adapterName = NetworkBinding.List().FirstOrDefault(item => item.Id == settings.AdapterId)?.Name;
-        adapter.Text = adapterName is null ? "Адаптер не выбран" : $"Адаптер: {adapterName}";
+        adapter.Text = adapterName is not null ? $"Адаптер: {adapterName}"
+            : settings.AdapterId is null ? "Сетевой адаптер не настроен" : "Сетевой адаптер недоступен";
+        results.SetAdapterIssue(AdapterIssue);
         status.ToolTipText = null;
         dnsStatus = "—";
         var connected = false;
@@ -523,10 +571,8 @@ internal sealed class TrayApplication : ApplicationContext
     private void UpdateControls()
     {
         var idle = operation is null;
-        var canCheck = idle && adapterName is not null;
-        enable.Enabled = canCheck;
-        disable.Enabled = exit.Enabled = idle;
-        results.UpdateActions(canCheck, idle, operation is not null && !writing);
+        enable.Enabled = disable.Enabled = exit.Enabled = idle;
+        results.UpdateActions(idle, operation is not null && !writing);
     }
 
     private void Notify(string message, ToolTipIcon kind = ToolTipIcon.Info) =>
@@ -570,5 +616,5 @@ internal sealed class TrayApplication : ApplicationContext
         base.Dispose(disposing);
     }
 
-    private enum Operation { Check, Enable, Disable }
+    private enum Operation { Check, Enable, ConnectSelected, Disable }
 }
