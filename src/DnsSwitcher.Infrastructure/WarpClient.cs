@@ -19,6 +19,14 @@ public sealed class WarpClient
             throw new InvalidOperationException("В Cloudflare One Client требуется режим Traffic only (TunnelOnly).");
     }
 
+    public async Task<bool> IsInstalledAsync(CancellationToken cancellation)
+    {
+        try { await run("status", cancellation); }
+        catch (WarpCliNotFoundException) { return false; }
+        catch (WarpCommandException) { return true; }
+        return true;
+    }
+
     public async Task EnsureConnectedAsync(CancellationToken cancellation, Action<string>? reportStatus = null)
     {
         try
@@ -246,5 +254,5 @@ public sealed class WarpClient
     private sealed class WarpCommandException(string message) : InvalidOperationException(message);
 
     private sealed class WarpCliNotFoundException(Exception inner)
-        : InvalidOperationException("Команда warp-cli не найдена. Установите Cloudflare One Client.", inner);
+        : InvalidOperationException("Команда warp-cli не найдена. Установите Cloudflare WARP на вкладке «Настройки → WARP».", inner);
 }

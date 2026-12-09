@@ -33,7 +33,8 @@ internal sealed class MainWindow : Form
 
     public MainWindow(UserSettings settings, Action<Guid, bool, bool> savePreferences,
         Func<bool, Task> checkDns, Func<ResolverResult, Task> connectDns, Action openDirectory,
-        Action cancelCheck, Action<string> saveZapretDirectory,
+        Action cancelCheck, Action<string> saveZapretDirectory, Func<Task<ZapretInstallation>> installZapret,
+        Func<Task<bool>> installWarp,
         Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> runZapret)
     {
         Text = "DnsSwitcher";
@@ -79,10 +80,10 @@ internal sealed class MainWindow : Form
         layout.Controls.Add(split, 0, 2);
         var resultsPage = new TabPage("Проверка DNS");
         resultsPage.Controls.Add(layout);
-        settingsPage = new SettingsPage(settings, savePreferences, openDirectory);
+        settingsPage = new SettingsPage(settings, savePreferences, openDirectory, installWarp);
         pages.TabPages.Add(resultsPage);
         pages.TabPages.Add(settingsPage);
-        zapretPage = new ZapretPage(settings.ZapretDirectory, saveZapretDirectory, runZapret);
+        zapretPage = new ZapretPage(settings.ZapretDirectory, saveZapretDirectory, installZapret, runZapret);
         pages.TabPages.Add(zapretPage);
         var windowLayout = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, Dock = DockStyle.Fill };
         windowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
