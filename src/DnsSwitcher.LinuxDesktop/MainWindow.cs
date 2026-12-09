@@ -132,6 +132,18 @@ internal sealed class MainWindow : Window
             buttons.Add(Action("Проверить режим", status, () => DisplayAsync(status, false, "warp", "verify")));
             buttons.Add(Action("Включить Traffic only", status, () => DisplayAsync(status, false, "warp", "traffic-only")));
         }
+        else
+        {
+            buttons.Add(Action("Диагностика", status, () =>
+            {
+                var start = new ProcessStartInfo("/usr/bin/x-terminal-emulator") { UseShellExecute = false };
+                foreach (var argument in new[] { "-e", "/usr/bin/pkexec", "/opt/dnsswitcher/dnsswitcher", "zapret", "test" })
+                    start.ArgumentList.Add(argument);
+                Process.Start(start)?.Dispose();
+                status.Text = "Следуйте инструкциям Zapret в терминале.";
+                return Task.CompletedTask;
+            }));
+        }
         return Stack(new TextBlock { Text = setup, TextWrapping = TextWrapping.Wrap },
             Row([.. buttons]), Action("Инструкция по установке", status, () =>
             {

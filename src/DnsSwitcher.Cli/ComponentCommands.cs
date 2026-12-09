@@ -41,6 +41,8 @@ internal static class ComponentCommands
             return await ZapretLinuxAsync(action, cancellation);
         if (OperatingSystem.IsWindows())
         {
+            if (action == "test")
+                throw new InvalidOperationException("На Windows тесты Zapret запускаются из DnsSwitcher Desktop.");
             var commandName = action == "status" ? "query" : action;
             var result = await ExecuteAsync(Path.Combine(Environment.SystemDirectory, "sc.exe"),
                 [commandName, "zapret"], cancellation);
@@ -73,6 +75,25 @@ internal static class ComponentCommands
         {
             Console.WriteLine("Служба Zapret не найдена. Установите нативную версию bol-van для Linux.");
             return action == "status" ? 0 : 1;
+        }
+
+        if (action == "test")
+        {
+            ResolvedDns.RequireRoot();
+            var active = await ExecuteAsync(systemctl, ["show", "--property=ActiveState", "--value", unit], cancellation);
+            if (active.Code != 0 || active.Output.Trim() != "inactive")
+                throw new InvalidOperationException($"Остановите {unit} перед диагностикой.");
+
+            var modern = unit == "zapret2.service";
+            var directory = modern ? "/opt/zapret2" : "/opt/zapret";
+            var script = Path.Combine(directory, modern ? "blockcheck2.sh" : "blockcheck.sh");
+            if (!File.Exists(script))
+                throw new InvalidOperationException($"Сценарий диагностики не найден: {script}");
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory, UseShellExecute = false };
+            start.ArgumentList.Add(script);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить диагностику Zapret.");
+            await process.WaitForExitAsync(cancellation);
+            return process.ExitCode == 0 ? 0 : 1;
         }
 
         if (action != "status")

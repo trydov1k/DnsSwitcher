@@ -103,7 +103,12 @@ jobs:
           sudo systemctl daemon-reload
           "$cli" zapret status | grep -Fx 'zapret2.service: inactive'
           sudo "$cli" zapret start | grep -Fx 'zapret2.service: active'
+          if sudo "$cli" zapret test; then
+            echo 'Zapret diagnostics must require the service to be stopped' >&2
+            exit 1
+          fi
           sudo "$cli" zapret stop | grep -Fx 'zapret2.service: inactive'
+          test -f "$package/usr/share/doc/dnsswitcher/licenses/Avalonia.txt"
 
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xauth x11-utils

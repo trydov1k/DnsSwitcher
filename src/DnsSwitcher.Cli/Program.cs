@@ -18,7 +18,7 @@ static async Task<int> RunAsync(string[] args)
           dnsswitcher connect --interface <имя> [--dns <IPv4> | --warp] [--plain] [--config-dir <путь>]
           dnsswitcher disconnect --interface <имя>
           dnsswitcher warp <status|verify|traffic-only|start|stop>
-          dnsswitcher zapret <status|start|stop>
+          dnsswitcher zapret <status|start|stop|test>
 
         Windows: можно указать GUID адаптера. Linux: требуется systemd-resolved.
         На Linux используется обычный DNS. Права root нужны для connect, disconnect и test --warp.
@@ -304,8 +304,10 @@ internal sealed record Options(string Command, string? Interface, string? Config
         var command = args[0];
         if (command is "warp" or "zapret")
         {
-            if (args is not [_, "start" or "stop" or "status"] &&
-                (command != "warp" || args is not [_, "verify" or "traffic-only"]))
+            var supported = args is [_, "start" or "stop" or "status"] ||
+                command == "warp" && args is [_, "verify" or "traffic-only"] ||
+                command == "zapret" && args is [_, "test"];
+            if (!supported)
                 throw new ArgumentException($"Укажите подкоманду для {command}.");
             return new(command, null, null, null, false, false);
         }
