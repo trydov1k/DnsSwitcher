@@ -68,6 +68,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly MainWindow results;
     private UserSettings settings;
     private CancellationTokenSource? operation;
+    private bool updateChecked;
     private string? adapterName;
     private string dnsStatus = "";
     private string? warpStatus;
@@ -603,6 +604,51 @@ internal sealed class TrayApplication : ApplicationContext
         if (results.WindowState == FormWindowState.Minimized)
             results.WindowState = FormWindowState.Normal;
         results.Activate();
+        if (!updateChecked && operation is null)
+        {
+            updateChecked = true;
+            _ = CheckForUpdateAsync();
+        }
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        var updates = new ReleaseUpdates();
+        ReleaseUpdate? release;
+        try { release = await updates.CheckAsync(UpdateEdition.WindowsDesktop); }
+        catch (Exception error)
+        {
+            Debug.WriteLine(error);
+            return;
+        }
+
+        if (release is null || results.IsDisposed)
+            return;
+        if (!results.Visible || operation is not null)
+        {
+            updateChecked = false;
+            return;
+        }
+        var consent = MessageBox.Show(results,
+            $"Доступна версия DnsSwitcher {release.Version.ToString(3)}. Установить обновление с GitHub?",
+            "Обновление DnsSwitcher", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+        if (consent != DialogResult.OK)
+            return;
+
+        try
+        {
+            results.SetNote("Скачиваем и проверяем обновление DnsSwitcher…");
+            await RunExclusiveAsync(async cancellation =>
+            {
+                await updates.StartWindowsSetupAsync(release, cancellation);
+                return true;
+            });
+            ExitThread();
+        }
+        catch (Exception error)
+        {
+            results.SetNote($"Не удалось обновить DnsSwitcher. {error.Message}");
+        }
     }
 
     private static void OpenDirectory()

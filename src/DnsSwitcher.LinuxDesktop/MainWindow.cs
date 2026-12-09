@@ -42,7 +42,64 @@ internal sealed class MainWindow : Window
                 "Установите и настройте нативную службу Zapret для Linux от bol-van.",
                 "https://github.com/bol-van/zapret2", elevated: true)));
         Closing += (_, args) => args.Cancel = busy;
-        Opened += async (_, _) => await RunAsync(notice, InitializeAsync);
+        Opened += async (_, _) =>
+        {
+            await RunAsync(notice, InitializeAsync);
+            await CheckForUpdateAsync();
+        };
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        ReleaseUpdate? release;
+        try { release = await new ReleaseUpdates().CheckAsync(UpdateEdition.LinuxDesktop); }
+        catch (Exception error)
+        {
+            Debug.WriteLine(error);
+            return;
+        }
+        if (release is null || !IsVisible || busy)
+            return;
+
+        var version = release.Version.ToString(3);
+        var dialog = new Window
+        {
+            Title = "Обновление DnsSwitcher", Width = 430, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var confirm = new Button { Content = "Обновить" };
+        var cancel = new Button { Content = "Отмена", IsCancel = true };
+        confirm.Click += (_, _) => dialog.Close(true);
+        cancel.Click += (_, _) => dialog.Close(false);
+        var content = Stack(new TextBlock
+        {
+            Text = $"Доступна версия DnsSwitcher {version}. Установить обновление с GitHub?",
+            TextWrapping = TextWrapping.Wrap
+        }, Row(confirm, cancel));
+        content.Margin = new Thickness(20);
+        dialog.Content = content;
+        if (!await dialog.ShowDialog<bool>(this))
+            return;
+
+        var installed = false;
+        await RunAsync(notice, async () =>
+        {
+            notice.Text = "Скачиваем и устанавливаем обновление DnsSwitcher…";
+            var result = await RunCliAsync(true, "update", "--install-desktop", version);
+            if (result.Code != 0)
+                throw new InvalidOperationException(result.Text);
+            notice.Text = result.Text;
+            installed = true;
+        });
+        if (!installed)
+            return;
+        try
+        {
+            var executable = Path.Combine(AppContext.BaseDirectory, "dnsswitcher-desktop");
+            Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false })?.Dispose();
+            Close();
+        }
+        catch (Exception error) { notice.Text = $"Обновление установлено. Откройте DnsSwitcher заново. {error.Message}"; }
     }
 
     private Control MakeDnsTab()

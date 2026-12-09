@@ -32,7 +32,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG -replace '^v', '' } else { '0.1.0-dev' }
+          $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG -replace '^v', '' } else { '0.6.0-dev' }
           ./installer/Build.ps1 -Version $version
           ./installer/Build.ps1 -Version $version -Server
       - name: Verify installer and uninstaller

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-version=${1:-0.5.0~dev}
+version=${1:-0.6.0~dev}
+assembly_version=${version/\~/-}
 artifacts="$root/artifacts"
 mkdir -p "$artifacts"
 scratch=$(mktemp -d)
@@ -12,8 +13,8 @@ desktop="$scratch/desktop"
 stage="$scratch/deb"
 installed="$stage/opt/dnsswitcher"
 
-dotnet publish "$root/src/DnsSwitcher.Cli" -c Release -r linux-x64 --self-contained true -m:1 -o "$server"
-dotnet publish "$root/src/DnsSwitcher.LinuxDesktop" -c Release -r linux-x64 --self-contained true -m:1 -o "$desktop"
+dotnet publish "$root/src/DnsSwitcher.Cli" -c Release -r linux-x64 --self-contained true -p:Version="$assembly_version" -m:1 -o "$server"
+dotnet publish "$root/src/DnsSwitcher.LinuxDesktop" -c Release -r linux-x64 --self-contained true -p:Version="$assembly_version" -m:1 -o "$desktop"
 
 install -d "$installed" "$stage/DEBIAN" "$stage/usr/share/applications" \
     "$stage/usr/share/icons/hicolor/scalable/apps" "$stage/usr/share/doc/dnsswitcher"
@@ -76,5 +77,6 @@ Terminal=false
 Categories=Network;
 DESKTOP
 dpkg-deb --root-owner-group --build "$stage" "$scratch/DnsSwitcher-Linux-Desktop-x64.deb"
+(cd "$server" && printf '%s\n' * .dnsswitcher-server) > "$server/.dnsswitcher-server"
 tar -czf "$scratch/DnsSwitcher-Linux-Server-x64.tar.gz" -C "$server" .
 mv "$scratch"/DnsSwitcher-Linux-* "$artifacts/"

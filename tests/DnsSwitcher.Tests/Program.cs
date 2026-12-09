@@ -1,10 +1,55 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using DnsSwitcher.Core;
 using DnsSwitcher.Infrastructure;
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Updater selects only the verified asset for a newer stable edition", () => Check(() =>
+    {
+        var assets = new[] { "DnsSwitcher-Setup-x64.exe", "DnsSwitcher-Server-Setup-x64.exe",
+            "DnsSwitcher-Linux-Desktop-x64.deb", "DnsSwitcher-Linux-Server-x64.tar.gz" };
+        var installed = new Version(0, 6, 0, 0);
+        JsonElement Release(string tag, bool prerelease = false, string host = "github.com", string? digest = null) =>
+            JsonSerializer.SerializeToElement(new
+            {
+                draft = false, prerelease, tag_name = tag,
+                assets = assets.Select(name => new
+                {
+                    name, state = "uploaded", size = 8, digest = digest ?? ("sha256:" + new string('a', 64)),
+                    browser_download_url = $"https://{host}/trydov1k/DnsSwitcher/releases/download/{tag}/{name}"
+                })
+            });
+
+        foreach (var edition in Enum.GetValues<UpdateEdition>())
+        {
+            var update = ReleaseUpdates.SelectUpdate(Release("v0.7.0"), installed, edition);
+            Assert(update?.FileName == assets[(int)edition], $"Select the exact published asset for {edition}");
+        }
+        Assert(ReleaseUpdates.SelectUpdate(Release("v0.6.0"), installed, UpdateEdition.WindowsDesktop) is null,
+            "Do not reinstall the same version");
+        Assert(ReleaseUpdates.SelectUpdate(Release("v0.5.0"), installed, UpdateEdition.WindowsDesktop) is null,
+            "Do not downgrade");
+        Assert(ReleaseUpdates.SelectUpdate(Release("v0.7.0", prerelease: true), installed, UpdateEdition.WindowsDesktop) is null,
+            "Do not offer a prerelease");
+        Assert(ReleaseUpdates.SelectUpdate(Release("v0.7.0", host: "example.com"), installed, UpdateEdition.WindowsDesktop) is null,
+            "Do not accept an unrelated download host");
+        Assert(ReleaseUpdates.SelectUpdate(Release("v0.7.0", digest: ""), installed, UpdateEdition.WindowsDesktop) is null,
+            "Require the uploaded asset digest");
+    })),
+    ("Updater rejects changed release bytes", async () =>
+    {
+        var source = new byte[] { 1, 2, 3 };
+        var update = new ReleaseUpdate(new Version(0, 7, 0), "package", new Uri("https://github.com"),
+            source.Length, Convert.ToHexString(SHA256.HashData(source)));
+        using var original = new MemoryStream(source);
+        using var changed = new MemoryStream([1, 2, 4]);
+        using var partial = new MemoryStream([1, 2]);
+        Assert(await ReleaseUpdates.VerifyAsync(original, update, CancellationToken.None), "Accept matching bytes");
+        Assert(!await ReleaseUpdates.VerifyAsync(changed, update, CancellationToken.None), "Reject a changed hash");
+        Assert(!await ReleaseUpdates.VerifyAsync(partial, update, CancellationToken.None), "Reject a partial package");
+    }),
     ("Zapret chooses a strategy only from the current installation and detects stale reports", () => Check(() =>
     {
         var available = new[] { "general.bat", "general (ALT9).bat" };
