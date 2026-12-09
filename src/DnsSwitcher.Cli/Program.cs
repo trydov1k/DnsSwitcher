@@ -19,6 +19,7 @@ static async Task<int> RunAsync(string[] args)
           dnsswitcher disconnect --interface <имя>
           dnsswitcher warp <status|verify|traffic-only|start|stop>
           dnsswitcher zapret <status|start|stop|test>
+          dnsswitcher update
 
         Windows: можно указать GUID адаптера. Linux: требуется systemd-resolved.
         На Linux используется обычный DNS. Права root нужны для connect, disconnect и test --warp.
@@ -28,9 +29,14 @@ static async Task<int> RunAsync(string[] args)
         Console.WriteLine(help);
         return 0;
     }
+    if (args is ["--version"])
+    {
+        Console.WriteLine(ReleaseUpdates.InstalledVersion.ToString(3));
+        return 0;
+    }
 
-    Options options;
-    try { options = Options.Parse(args); }
+    Options? options;
+    try { options = args[0] == "update" ? null : Options.Parse(args); }
     catch (ArgumentException error)
     {
         Console.Error.WriteLine(error.Message);
@@ -47,6 +53,8 @@ static async Task<int> RunAsync(string[] args)
     Console.CancelKeyPress += cancel;
     try
     {
+        if (options is null)
+            return await UpdateCommands.RunAsync(args, cancellation.Token);
         if (options.Command is "warp" or "zapret")
             return await ComponentCommands.RunAsync(options.Command, args[1], cancellation.Token);
         if (OperatingSystem.IsWindows())

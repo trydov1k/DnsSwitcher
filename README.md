@@ -123,6 +123,10 @@ dotnet run --project tests/DnsSwitcher.Tests -c Release
 - [Flowseal Zapret 1.10.4](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/1.10.4) и [bol-van Zapret](https://github.com/bol-van/zapret) распространяются по MIT. В архиве Flowseal также присутствуют [WinDivert](https://github.com/basil00/WinDivert/blob/master/LICENSE) под LGPL 3.0 или GPL 2.0 и библиотека [Cygwin](https://cygwin.com/licensing.html) под LGPL 3.0 или более поздней версии.
 - [Cloudflare WARP](https://developers.cloudflare.com/warp-client/get-started/windows/) распространяется на [условиях Cloudflare](https://www.cloudflare.com/application/terms/).
 
-## Запланированные версии
+## Обновление DnsSwitcher
 
-- **v0.6.0** — автоматическое обновление DnsSwitcher.
+Начиная с v0.6.0 Desktop при открытии проверяет последний стабильный релиз в GitHub. Если для вашей редакции опубликована более новая сборка, приложение предложит обновиться. Закрытие окна или отмена оставляют текущую версию. При согласии DnsSwitcher скачивает пакет подходящей редакции и проверяет его размер и SHA‑256 перед установкой.
+
+Windows запускает штатный установщик, после чего DnsSwitcher можно открыть заново. Linux Desktop устанавливает обновление через APT с подтверждением PolicyKit и открывает обновлённое приложение. Пользовательские настройки и списки хранятся отдельно от программы.
+
+Для Server запустите `dnsswitcher update` в терминале и подтвердите установку. Linux Server обновляет отдельную папку, в которую распакована сборка, и сохраняет предыдущую версию рядом. Папка должна содержать файлы сборки, а пользователь должен иметь право записи в родительский каталог.
