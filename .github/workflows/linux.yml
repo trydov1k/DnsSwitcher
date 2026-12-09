@@ -1,0 +1,148 @@
+name: Linux build and release
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run automated checks
+        run: dotnet run --project tests/DnsSwitcher.Tests -c Release
+      - name: Build Linux editions
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          bash installer/BuildLinux.sh "${RELEASE_TAG#v}"
+      - name: Verify the CLI and per-interface DNS
+        shell: bash
+        run: |
+          package=$(mktemp -d)
+          config=$(mktemp -d)
+          trap 'sudo ip link delete dns-test0 2>/dev/null || true; rm -rf "$package" "$config"' EXIT
+          tar -xzf artifacts/DnsSwitcher-Linux-Server-x64.tar.gz -C "$package"
+          cli="$package/dnsswitcher"
+          "$cli" --help
+          test ! -e "$package/dnsswitcher-desktop"
+          test ! -e "$package/Avalonia.dll"
+          test -f "$package/LICENSE"
+          cmp defaults/dns.config "$package/defaults/dns.config"
+          cmp defaults/servicesToUnblock.config "$package/defaults/servicesToUnblock.config"
+
+          sudo systemctl start systemd-resolved
+          sudo ip link add dns-test0 type veth peer name dns-test1
+          sudo ip addr add 192.0.2.10/24 dev dns-test0
+          sudo ip link set dns-test1 up
+          sudo ip link set dns-test0 up
+          sudo resolvectl default-route dns-test0 no
+          sudo resolvectl dns dns-test0 192.0.2.53 2001:db8::53
+          "$cli" interfaces | grep -F dns-test0
+          original=$("$cli" status --interface dns-test0)
+          printf '192.0.2.54 null\n192.0.2.55 null\n' > "$config/dns.config"
+
+          if "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.54; then
+            echo 'DNS changed without root' >&2
+            exit 1
+          fi
+          sudo "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.54
+          status=$("$cli" status --interface dns-test0)
+          test "$status" = 'dns-test0: 192.0.2.54, 2001:db8::53'
+          sudo "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.55
+          sudo "$cli" disconnect --interface dns-test0
+          test "$("$cli" status --interface dns-test0)" = "$original"
+
+          sudo "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.54
+          sudo resolvectl dns dns-test0 192.0.2.56
+          if sudo "$cli" disconnect --interface dns-test0; then
+            echo 'External DNS change was overwritten' >&2
+            exit 1
+          fi
+          test "$("$cli" status --interface dns-test0)" = 'dns-test0: 192.0.2.56'
+      - name: Verify Linux Desktop and component controls
+        shell: bash
+        run: |
+          package=$(mktemp -d)
+          test ! -e /bin/warp-cli
+          trap 'sudo rm -f /run/systemd/system/zapret2.service /bin/warp-cli /run/dnsswitcher-ci-warp; sudo systemctl daemon-reload; rm -rf "$package"' EXIT
+          dpkg-deb -x artifacts/DnsSwitcher-Linux-Desktop-x64.deb "$package"
+          desktop="$package/opt/dnsswitcher/dnsswitcher-desktop"
+          cli="$package/opt/dnsswitcher/dnsswitcher"
+          "$desktop" --help
+          "$cli" interfaces
+          "$cli" warp status | grep -Fx 'WARP не установлен.'
+          sudo tee /bin/warp-cli >/dev/null <<'WARP'
+          #!/bin/sh
+          state=/run/dnsswitcher-ci-warp
+          case "$1" in
+            mode) test "$2" = tunnel_only ;;
+            settings) echo 'Mode: TunnelOnly' ;;
+            status) if test -f "$state"; then echo 'Status update: Connected'; else echo 'Status update: Disconnected'; fi ;;
+            connect) touch "$state" ;;
+            disconnect) rm -f "$state" ;;
+            *) exit 2 ;;
+          esac
+          WARP
+          sudo chmod 755 /bin/warp-cli
+          sudo "$cli" warp traffic-only | grep -Fx 'Включён режим WARP Traffic only.'
+          sudo "$cli" warp start | grep -Fx 'WARP подключён.'
+          "$cli" warp status | grep -Fx 'подключён'
+          sudo "$cli" warp stop | grep -Fx 'WARP отключён.'
+          printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n' |
+            sudo tee /run/systemd/system/zapret2.service >/dev/null
+          sudo systemctl daemon-reload
+          "$cli" zapret status | grep -Fx 'zapret2.service: inactive'
+          sudo "$cli" zapret start | grep -Fx 'zapret2.service: active'
+          if sudo "$cli" zapret test; then
+            echo 'Zapret diagnostics must require the service to be stopped' >&2
+            exit 1
+          fi
+          sudo "$cli" zapret stop | grep -Fx 'zapret2.service: inactive'
+          test -f "$package/usr/share/doc/dnsswitcher/licenses/Avalonia.txt"
+
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth x11-utils
+          export XDG_CONFIG_HOME="$package/config"
+          xvfb-run -a bash -e -c '
+            "$1" &
+            child=$!
+            trap "kill $child 2>/dev/null || true" EXIT
+            for attempt in {1..20}; do
+              kill -0 "$child"
+              if xwininfo -root -tree | grep -F DnsSwitcher >/dev/null; then exit 0; fi
+              sleep 0.5
+            done
+            exit 1
+          ' _ "$desktop"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DnsSwitcher-linux-x64
+          path: |
+            artifacts/DnsSwitcher-Linux-Desktop-x64.deb
+            artifacts/DnsSwitcher-Linux-Server-x64.tar.gz
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DnsSwitcher-linux-x64
+      - name: Attach Linux archive to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" DnsSwitcher-Linux-Desktop-x64.deb DnsSwitcher-Linux-Server-x64.tar.gz

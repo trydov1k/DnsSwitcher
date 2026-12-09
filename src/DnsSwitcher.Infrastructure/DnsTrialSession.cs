@@ -1,13 +1,14 @@
 using System.IO.Pipes;
 using System.Security.Principal;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using DnsSwitcher.Core;
-using DnsSwitcher.Infrastructure;
 
-namespace DnsSwitcher.App;
+namespace DnsSwitcher.Infrastructure;
 
-internal sealed class DnsTrialSession : IAsyncDisposable
+[SupportedOSPlatform("windows")]
+public sealed class DnsTrialSession : IAsyncDisposable
 {
     private readonly NamedPipeClientStream pipe = new(".", TrialPipe.Name, TrialPipe.ClientAccess, PipeOptions.Asynchronous,
         TokenImpersonationLevel.Identification, HandleInheritability.None);
@@ -79,13 +80,25 @@ internal sealed class DnsTrialSession : IAsyncDisposable
             if (!int.TryParse(reply, out var code))
                 throw new IOException("Служба DnsSwitcher не вернула результат операции.");
             if (code != 0)
-                throw new InvalidOperationException(TrayApplication.AdminError(code));
+                throw new InvalidOperationException(AdminError(code));
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
             throw new TimeoutException("Служба DnsSwitcher не ответила вовремя.");
         }
     }
+
+    private static string AdminError(int status) => status switch
+    {
+        3 => "Windows не применила запрошенный режим DNS. Предыдущие настройки восстановлены.",
+        4 => "Подключение или настройка DNS изменились. Повторите замер.",
+        5 => "Служба DnsSwitcher отклонила запрос приложения.",
+        6 => "Другая операция DNS ещё выполняется.",
+        7 => "Не удалось подтвердить восстановление настроек DNS. Повторите операцию.",
+        8 => "Сначала выключите DNS, назначенный приложением на прежнем адаптере.",
+        9 => "Настройки DNS изменены извне. Текущая конфигурация сохранена.",
+        _ => "Не удалось изменить настройки DNS."
+    };
 
     public ValueTask DisposeAsync()
     {

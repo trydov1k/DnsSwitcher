@@ -82,7 +82,10 @@ internal sealed class DnsService(Func<string[], StreamReader, StreamWriter, Canc
     private static bool IsInstalledClient(NamedPipeServerStream pipe)
     {
         using var client = Process.GetProcessById(TrialPipe.ClientProcessId(pipe));
-        var executable = Path.Combine(AppContext.BaseDirectory, "DnsSwitcher.App.exe");
-        return string.Equals(client.MainModule?.FileName, executable, StringComparison.OrdinalIgnoreCase);
+        var executable = client.MainModule?.FileName;
+        return string.Equals(executable, Path.Combine(AppContext.BaseDirectory, "DnsSwitcher.App.exe"),
+                   StringComparison.OrdinalIgnoreCase)
+            || string.Equals(executable, Path.Combine(AppContext.BaseDirectory, "dnsswitcher.exe"),
+                   StringComparison.OrdinalIgnoreCase);
     }
 }

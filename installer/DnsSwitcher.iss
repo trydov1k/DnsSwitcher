@@ -1,4 +1,12 @@
-﻿#define AppName "DnsSwitcher"
+﻿#ifdef ServerBuild
+  #define AppName "DnsSwitcher Server"
+  #define Edition "Server"
+  #define SetupFile "DnsSwitcher-Server-Setup-x64"
+#else
+  #define AppName "DnsSwitcher"
+  #define Edition "Desktop"
+  #define SetupFile "DnsSwitcher-Setup-x64"
+#endif
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
@@ -21,7 +29,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
 OutputDir={#InstallerOutput}
-OutputBaseFilename=DnsSwitcher-Setup-x64
+OutputBaseFilename={#SetupFile}
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
@@ -44,14 +52,19 @@ english.LaunchDnsSwitcher=Launch DnsSwitcher
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"
 
+#ifndef ServerBuild
 [Icons]
 Name: "{userprograms}\DnsSwitcher"; Filename: "{app}\DnsSwitcher.App.exe"; IconFilename: "{app}\DnsSwitcher.ico"; IconIndex: 0
+#endif
 
 [Registry]
+Root: HKLM; Subkey: "Software\DnsSwitcher"; ValueType: string; ValueName: "Edition"; ValueData: "{#Edition}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+#ifndef ServerBuild
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DnsSwitcher"; ValueData: """{app}\DnsSwitcher.App.exe"""; Flags: uninsdeletevalue; Check: RegisterStartup
 
 [Run]
 Filename: "{app}\DnsSwitcher.App.exe"; Description: "{cm:LaunchDnsSwitcher}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+#endif
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\DnsSwitcher"
@@ -77,12 +90,24 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
+  ExistingEdition: String;
 begin
   Result := '';
   if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\DnsSwitcher')) <> 0 then
   begin
     Result := 'Install DnsSwitcher in its default Program Files directory to protect its DNS service.';
     Exit;
+  end;
+
+  if ExistingInstall then
+  begin
+    if not RegQueryStringValue(HKLM, 'Software\DnsSwitcher', 'Edition', ExistingEdition) then
+      ExistingEdition := 'Desktop';
+    if CompareText(ExistingEdition, '{#Edition}') <> 0 then
+    begin
+      Result := 'Uninstall the existing DnsSwitcher edition before switching between Desktop and Server.';
+      Exit;
+    end;
   end;
 
   if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\DnsSwitcher') then
@@ -110,9 +135,11 @@ begin
   if CurUninstallStep <> usAppMutexCheck then
     Exit;
 
+#ifndef ServerBuild
   if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM DnsSwitcher.App.exe /F', '',
               SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     RaiseException('Unable to stop DnsSwitcher. Close it from the notification area and try again.');
+#endif
 
   if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'remove-service', ExpandConstant('{app}'),
               SW_HIDE, ewWaitUntilTerminated, ResultCode) then

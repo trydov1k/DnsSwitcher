@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>dnsswitcher-desktop</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.22" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22" />
+    <ProjectReference Include="../DnsSwitcher.Infrastructure/DnsSwitcher.Infrastructure.csproj" />
+    <AvaloniaResource Include="../DnsSwitcher.App/Assets/dns-on.ico" Link="Assets/dns-on.ico" />
+  </ItemGroup>
+</Project>

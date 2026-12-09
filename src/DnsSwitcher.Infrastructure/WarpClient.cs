@@ -19,6 +19,14 @@ public sealed class WarpClient
             throw new InvalidOperationException("В Cloudflare One Client требуется режим Traffic only (TunnelOnly).");
     }
 
+    public async Task SetTrafficOnlyAsync(CancellationToken cancellation)
+    {
+        if (!OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException("Настройте режим Traffic only в интерфейсе Cloudflare.");
+        await run("traffic-only", cancellation);
+        await VerifyModeAsync(cancellation);
+    }
+
     public async Task<bool> IsInstalledAsync(CancellationToken cancellation)
     {
         try { await run("status", cancellation); }
@@ -206,14 +214,25 @@ public sealed class WarpClient
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
         var installedCli = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             "Cloudflare", "Cloudflare WARP", "warp-cli.exe");
-        var start = new ProcessStartInfo(File.Exists(installedCli) ? installedCli : "warp-cli.exe")
+        var executable = OperatingSystem.IsWindows()
+            ? File.Exists(installedCli) ? installedCli : "warp-cli.exe"
+            : "/bin/warp-cli";
+        var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
-        start.ArgumentList.Add(command);
+        if (command == "traffic-only")
+        {
+            start.ArgumentList.Add("mode");
+            start.ArgumentList.Add("tunnel_only");
+        }
+        else
+        {
+            start.ArgumentList.Add(command);
+        }
         Process process;
         try
         {
@@ -254,5 +273,5 @@ public sealed class WarpClient
     private sealed class WarpCommandException(string message) : InvalidOperationException(message);
 
     private sealed class WarpCliNotFoundException(Exception inner)
-        : InvalidOperationException("Команда warp-cli не найдена. Установите Cloudflare WARP на вкладке «Настройки → WARP».", inner);
+        : InvalidOperationException("Команда warp-cli не найдена. Установите официальный клиент Cloudflare WARP.", inner);
 }
