@@ -97,6 +97,55 @@ internal sealed class ResolvedDns(string name, int index, string stateDirectory 
         return true;
     }
 
+    public async Task RunTrialAsync(NetworkBinding network, Func<Func<IPAddress, Task>, Task<bool>> trial,
+        CancellationToken cancellation)
+    {
+        using var operation = Lock();
+        var snapshot = ReadJournal();
+        var initial = await ReadAsync(cancellation);
+        if (snapshot is not null && !Matches(snapshot, initial))
+            throw new InvalidOperationException("DNS изменился извне. Выполните disconnect и повторите проверку.");
+
+        var active = initial;
+        var pending = initial;
+        var changed = false;
+        var keep = false;
+        try
+        {
+            keep = await trial(async address =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (!network.IsCurrent() || !(await ReadAsync(cancellation)).SequenceEqual(active))
+                    throw new InvalidOperationException("Сетевое подключение или список DNS изменились во время проверки.");
+
+                pending = new[] { address.ToString() }.Concat(initial.Where(IsIPv6)).ToArray();
+                if (active.SequenceEqual(pending))
+                    return;
+
+                WriteJournal(new SavedDns(name, snapshot?.Original ?? initial, active, pending));
+                changed = true;
+                await SetAndConfirmAsync(pending);
+                active = pending;
+                WriteJournal(new SavedDns(name, snapshot?.Original ?? initial, active, active));
+            });
+        }
+        finally
+        {
+            if (changed && !keep)
+            {
+                var current = await ReadAsync(CancellationToken.None);
+                if (!current.SequenceEqual(active) && !current.SequenceEqual(pending) && !current.SequenceEqual(initial))
+                    throw new InvalidOperationException("DNS изменился извне. Текущие параметры сохранены.");
+                if (!current.SequenceEqual(initial))
+                    await SetAndConfirmAsync(initial);
+                if (snapshot is null)
+                    File.Delete(JournalPath);
+                else
+                    WriteJournal(snapshot);
+            }
+        }
+    }
+
     private async Task SetAndConfirmAsync(string[] servers)
     {
         await run(["dns", link, .. servers.DefaultIfEmpty("")], CancellationToken.None);

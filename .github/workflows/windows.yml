@@ -34,6 +34,7 @@ jobs:
         run: |
           $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG -replace '^v', '' } else { '0.1.0-dev' }
           ./installer/Build.ps1 -Version $version
+          ./installer/Build.ps1 -Version $version -Server
       - name: Verify installer and uninstaller
         shell: pwsh
         run: |
@@ -148,10 +149,32 @@ jobs:
               ((Test-Path $run) -and ($null -ne (Get-Item $run).GetValue('DnsSwitcher')))) {
             throw "The uninstaller left application files, settings or an autostart entry."
           }
+      - name: Verify the headless installation
+        shell: pwsh
+        run: |
+          $setup = Resolve-Path 'artifacts/installer/DnsSwitcher-Server-Setup-x64.exe'
+          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          $result = Start-Process $setup -ArgumentList $flags -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "Server installation failed: $($result.ExitCode)" }
+          $install = Join-Path $env:ProgramFiles 'DnsSwitcher'
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if ((Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or
+              (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'DnsSwitcher.lnk')) -or
+              ((Test-Path $run) -and ($null -ne (Get-Item $run).GetValue('DnsSwitcher')))) {
+            throw 'The Server edition installed a desktop component.'
+          }
+          if ((Get-Service -Name DnsSwitcher).Status -ne 'Running') { throw 'DnsSwitcher service is unavailable.' }
+          & (Join-Path $install 'dnsswitcher.exe') --help
+          if ($LASTEXITCODE -ne 0) { throw 'The Server CLI failed to start.' }
+          $result = Start-Process (Join-Path $install 'unins000.exe') -ArgumentList $flags -PassThru -Wait
+          if ($result.ExitCode -ne 0 -or (Test-Path (Join-Path $install 'dnsswitcher.exe')) -or
+              (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\DnsSwitcher')) {
+            throw 'The Server edition did not uninstall cleanly.'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: DnsSwitcher-Setup-x64
-          path: artifacts/installer/DnsSwitcher-Setup-x64.exe
+          path: artifacts/installer/*-Setup-x64.exe
           if-no-files-found: error
   publish:
     if: github.event_name == 'release'
@@ -167,4 +190,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" DnsSwitcher-Setup-x64.exe
+        run: gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" DnsSwitcher-Setup-x64.exe DnsSwitcher-Server-Setup-x64.exe
