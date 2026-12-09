@@ -8,12 +8,14 @@ internal sealed class SettingsPage : TabPage
 {
     private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
 
-    public SettingsPage(UserSettings settings, Action<Guid, bool, bool> savePreferences, Action openDirectory)
+    public SettingsPage(UserSettings settings, Action<Guid, bool, bool> savePreferences, Action openDirectory,
+        Func<Task<bool>> installWarp)
         : base("Настройки")
     {
         tabs.TabPages.Add(General(settings, savePreferences, openDirectory));
         tabs.TabPages.Add(new ListEditor(true));
         tabs.TabPages.Add(new ListEditor(false));
+        tabs.TabPages.Add(new WarpSetupPage(installWarp));
         Controls.Add(tabs);
     }
 

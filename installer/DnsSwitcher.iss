@@ -42,6 +42,7 @@ english.LaunchDnsSwitcher=Launch DnsSwitcher
 
 [Files]
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSE"; DestDir: "{app}"
 
 [Icons]
 Name: "{userprograms}\DnsSwitcher"; Filename: "{app}\DnsSwitcher.App.exe"; IconFilename: "{app}\DnsSwitcher.ico"; IconIndex: 0

@@ -10,11 +10,18 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Length != 0 && args[0] == "--zapret-admin")
+        if (args.Length != 0 && args[0] is "--zapret-admin" or "--install-zapret")
         {
             try
             {
-                if (args.Length is not (3 or 4) || !Enum.TryParse<ZapretAction>(args[1], out var action) ||
+                if (args is ["--install-zapret", var archive])
+                {
+                    ZapretPackage.InstallElevated(archive);
+                    return;
+                }
+
+                if (args[0] != "--zapret-admin" || args.Length is not (3 or 4) ||
+                    !Enum.TryParse<ZapretAction>(args[1], out var action) ||
                     !Enum.IsDefined(action))
                     throw new ArgumentException("Неизвестная команда Zapret.");
 
@@ -77,7 +84,7 @@ internal sealed class TrayApplication : ApplicationContext
         this.settings = settings;
         results = new(settings, SavePreferences, withWarp => RunAsync(Operation.Check, withWarp),
             candidate => RunAsync(Operation.ConnectSelected, selected: candidate), OpenDirectory, () => operation?.Cancel(),
-            SaveZapretDirectory, RunZapretAsync)
+            SaveZapretDirectory, InstallZapretAsync, InstallWarpAsync, RunZapretAsync)
         {
             Icon = applicationIcon
         };
@@ -296,7 +303,33 @@ internal sealed class TrayApplication : ApplicationContext
         settings = updated;
     }
 
-    private async Task<ZapretReport?> RunZapretAsync(ZapretInstallation installation, ZapretAction action, string? strategy)
+    private Task<ZapretInstallation> InstallZapretAsync() => RunExclusiveAsync(async cancellation =>
+    {
+        var installation = await ZapretPackage.InstallAsync(cancellation);
+        SaveZapretDirectory(installation.DirectoryPath);
+        return installation;
+    });
+
+    private Task<bool> InstallWarpAsync() => RunExclusiveAsync(async cancellation =>
+    {
+        var warp = new WarpClient();
+        if (await warp.IsInstalledAsync(cancellation))
+            return true;
+
+        await WarpInstaller.InstallAsync(cancellation);
+        return await warp.IsInstalledAsync(cancellation);
+    });
+
+    private Task<ZapretReport?> RunZapretAsync(ZapretInstallation installation, ZapretAction action, string? strategy) =>
+        RunExclusiveAsync(async cancellation =>
+        {
+            if (action == ZapretAction.Test)
+                await DisableAsync(cancellation, announce: false);
+
+            return await installation.RunAsync(action, strategy);
+        });
+
+    private async Task<T> RunExclusiveAsync<T>(Func<CancellationToken, Task<T>> run)
     {
         if (operation is not null)
             throw new InvalidOperationException("Дождитесь завершения текущей операции.");
@@ -307,10 +340,7 @@ internal sealed class TrayApplication : ApplicationContext
         try
         {
             UpdateControls();
-            if (action == ZapretAction.Test)
-                await DisableAsync(lifetime.Token, announce: false);
-
-            return await installation.RunAsync(action, strategy);
+            return await run(lifetime.Token);
         }
         finally
         {

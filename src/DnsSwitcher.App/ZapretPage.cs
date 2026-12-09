@@ -6,6 +6,8 @@ internal sealed class ZapretPage : TabPage
 {
     private readonly Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> run;
     private readonly Action<string> saveDirectory;
+    private readonly Func<Task<ZapretInstallation>> installZapret;
+    private readonly Button install = new() { Text = $"Установить Zapret {ZapretPackage.Version}", AutoSize = true };
     private readonly Button choose = new() { Text = "Выбрать папку с Zapret", AutoSize = true };
     private readonly Button test = new() { Text = "Тест конфигураций Zapret", AutoSize = true };
     private readonly Button enable = new() { Text = "Включить Zapret", AutoSize = true };
@@ -21,19 +23,21 @@ internal sealed class ZapretPage : TabPage
     private string? directory;
     private ZapretReport? report;
     private bool idle = true;
+    private bool available;
 
-    public ZapretPage(string? directory, Action<string> saveDirectory,
+    public ZapretPage(string? directory, Action<string> saveDirectory, Func<Task<ZapretInstallation>> installZapret,
         Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> run) : base("Zapret")
     {
         this.directory = directory;
         this.saveDirectory = saveDirectory;
+        this.installZapret = installZapret;
         this.run = run;
 
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink
         };
-        actions.Controls.AddRange([choose, test, enable, disable]);
+        actions.Controls.AddRange([choose, install, test, enable, disable]);
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new(12)
@@ -51,6 +55,7 @@ internal sealed class ZapretPage : TabPage
         Controls.Add(layout);
 
         choose.Click += (_, _) => ChooseDirectory();
+        install.Click += async (_, _) => await InstallAsync();
         test.Click += async (_, _) => await ExecuteAsync(ZapretAction.Test);
         enable.Click += async (_, _) => await ExecuteAsync(ZapretAction.Enable);
         disable.Click += async (_, _) => await ExecuteAsync(ZapretAction.Disable);
@@ -89,8 +94,19 @@ internal sealed class ZapretPage : TabPage
             var selected = new ZapretInstallation(dialog.SelectedPath);
             saveDirectory(selected.DirectoryPath);
             directory = selected.DirectoryPath;
-            UpdateButtons();
             LoadReport();
+        }
+        catch (Exception error) { message.Text = error.Message; }
+    }
+
+    private async Task InstallAsync()
+    {
+        message.Text = $"Скачиваем Zapret {ZapretPackage.Version} из официального релиза Flowseal…";
+        try
+        {
+            directory = (await installZapret()).DirectoryPath;
+            LoadReport();
+            message.Text = $"Zapret {ZapretPackage.Version} установлен. Можно запустить тест конфигураций.";
         }
         catch (Exception error) { message.Text = error.Message; }
     }
@@ -162,15 +178,21 @@ internal sealed class ZapretPage : TabPage
     private void LoadReport()
     {
         report = null;
+        available = false;
         message.Text = "";
         try
         {
             if (directory is not null)
-                report = new ZapretInstallation(directory).LatestReport();
+            {
+                var installation = new ZapretInstallation(directory);
+                available = true;
+                report = installation.LatestReport();
+            }
         }
         catch (Exception error) { message.Text = error.Message; }
 
         path.Text = directory ?? "Папка Zapret не выбрана.";
+        UpdateButtons();
         ShowReport();
         RefreshStatus();
     }
@@ -194,7 +216,9 @@ internal sealed class ZapretPage : TabPage
     private void UpdateButtons()
     {
         choose.Enabled = idle;
-        test.Enabled = enable.Enabled = disable.Enabled = idle && directory is not null;
+        install.Visible = !available;
+        install.Enabled = idle;
+        test.Enabled = enable.Enabled = disable.Enabled = idle && available;
     }
 
     protected override void Dispose(bool disposing)

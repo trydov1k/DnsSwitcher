@@ -26,9 +26,9 @@ internal sealed class ZapretInstallation
         var service = Path.Combine(DirectoryPath, "service.bat");
         if (!File.Exists(service) || !File.Exists(TestScript) ||
             !File.Exists(Path.Combine(DirectoryPath, "bin", "winws.exe")) ||
-            !Regex.IsMatch(File.ReadAllText(service), "^set \"LOCAL_VERSION=1\\.10\\.4\"\\r?$",
+            !Regex.IsMatch(File.ReadAllText(service), $"^set \"LOCAL_VERSION={Regex.Escape(ZapretPackage.Version)}\"\\r?$",
                 RegexOptions.Multiline | RegexOptions.IgnoreCase))
-            throw new InvalidOperationException("Выберите папку распакованного zapret-discord-youtube 1.10.4 с файлом service.bat.");
+            throw new InvalidOperationException($"Выберите папку распакованного zapret-discord-youtube {ZapretPackage.Version} с файлом service.bat.");
     }
 
     public static (bool Running, string? Strategy) ReadStatus()
@@ -96,16 +96,27 @@ internal sealed class ZapretInstallation
     public async Task<ZapretReport?> RunAsync(ZapretAction action, string? strategy)
     {
         var before = action == ZapretAction.Test ? Reports() : null;
+        var arguments = new List<string> { "--zapret-admin", action.ToString(), DirectoryPath };
+        if (strategy is not null)
+            arguments.Add(strategy);
+        await RunAsAdministratorAsync([..arguments]);
+
+        if (before is null)
+            return null;
+        var latest = Reports().Where(file => !before.TryGetValue(file.Key, out var saved) || saved != file.Value)
+            .OrderByDescending(file => file.Value).FirstOrDefault().Key;
+        return ReadReport(latest) ?? throw new InvalidOperationException("Zapret не создал новый отчёт о тестировании.");
+    }
+
+    internal static async Task RunAsAdministratorAsync(params string[] arguments)
+    {
         var start = new ProcessStartInfo(Environment.ProcessPath
             ?? throw new InvalidOperationException("Не удалось определить путь DnsSwitcher."))
         {
             WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = true, Verb = "runas"
         };
-        start.ArgumentList.Add("--zapret-admin");
-        start.ArgumentList.Add(action.ToString());
-        start.ArgumentList.Add(DirectoryPath);
-        if (strategy is not null)
-            start.ArgumentList.Add(strategy);
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
 
         try
         {
@@ -119,11 +130,6 @@ internal sealed class ZapretInstallation
             throw new InvalidOperationException("Подтверждение прав администратора отменено.", error);
         }
 
-        if (before is null)
-            return null;
-        var latest = Reports().Where(file => !before.TryGetValue(file.Key, out var saved) || saved != file.Value)
-            .OrderByDescending(file => file.Value).FirstOrDefault().Key;
-        return ReadReport(latest) ?? throw new InvalidOperationException("Zapret не создал новый отчёт о тестировании.");
     }
 
     internal async Task RunElevatedAsync(ZapretAction action, string? strategy)
