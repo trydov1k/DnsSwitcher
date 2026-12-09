@@ -59,8 +59,13 @@ internal sealed class ZapretPage : TabPage
         VisibleChanged += (_, _) =>
         {
             refresh.Enabled = Visible;
-            if (Visible && idle)
+            if (!Visible)
+                return;
+
+            if (idle)
                 LoadReport();
+            else
+                RefreshStatus();
         };
         UpdateButtons();
     }
@@ -69,6 +74,8 @@ internal sealed class ZapretPage : TabPage
     {
         idle = value;
         UpdateButtons();
+        if (Visible)
+            RefreshStatus();
     }
 
     private void ChooseDirectory()
@@ -82,6 +89,7 @@ internal sealed class ZapretPage : TabPage
             var selected = new ZapretInstallation(dialog.SelectedPath);
             saveDirectory(selected.DirectoryPath);
             directory = selected.DirectoryPath;
+            UpdateButtons();
             LoadReport();
         }
         catch (Exception error) { message.Text = error.Message; }
@@ -174,9 +182,6 @@ internal sealed class ZapretPage : TabPage
 
     private void RefreshStatus()
     {
-        if (!idle)
-            return;
-
         try
         {
             var state = ZapretInstallation.ReadStatus();

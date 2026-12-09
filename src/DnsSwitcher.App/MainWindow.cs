@@ -7,6 +7,7 @@ internal sealed class MainWindow : Form
 {
     private readonly Label note = new() { AutoSize = true, Padding = new(8), Dock = DockStyle.Fill };
     private readonly Button check = new() { Text = "Проверить DNS", AutoSize = true };
+    private readonly CheckBox checkWithWarp = new() { Text = "Проверить с WARP", AutoSize = true, Checked = true };
     private readonly TabControl pages = new() { Dock = DockStyle.Fill };
     private readonly SettingsPage settingsPage;
     private readonly ZapretPage zapretPage;
@@ -26,7 +27,8 @@ internal sealed class MainWindow : Form
     private bool dnsOnly;
 
     public MainWindow(UserSettings settings, Action<Guid, bool, bool> savePreferences,
-        Func<Task> checkDns, Action openDirectory, Action cancelCheck, Action<string> saveZapretDirectory,
+        Func<bool, Task> checkDns, Func<ResolverResult, Task> connectDns, Action openDirectory,
+        Action cancelCheck, Action<string> saveZapretDirectory,
         Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> runZapret)
     {
         Text = "DnsSwitcher";
@@ -40,18 +42,28 @@ internal sealed class MainWindow : Form
         grid.Columns.Add("success", "Успешные запросы");
         grid.Columns.Add("median", "Медиана, мс");
         grid.Columns.Add("role", "Результат");
+        var connectColumn = grid.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "connect", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells, MinimumWidth = 100
+        });
         foreach (DataGridViewColumn column in grid.Columns)
             column.SortMode = DataGridViewColumnSortMode.NotSortable;
         grid.SelectionChanged += (_, _) => ShowDetails();
+        grid.CellContentClick += async (_, args) =>
+        {
+            if (check.Enabled && args.RowIndex >= 0 && args.ColumnIndex == connectColumn &&
+                grid.Rows[args.RowIndex].Tag is ResolverResult result)
+                await connectDns(result);
+        };
         split.Panel1.Controls.Add(grid);
         split.Panel2.Controls.Add(details);
-        check.Click += async (_, _) => await checkDns();
+        check.Click += async (_, _) => await checkDns(checkWithWarp.Checked);
         cancel.Click += (_, _) => cancelCheck();
         var actions = new FlowLayoutPanel
         {
             AutoSize = true, Dock = DockStyle.Fill, Padding = new(8, 6, 8, 2)
         };
-        actions.Controls.AddRange([check, cancel]);
+        actions.Controls.AddRange([check, checkWithWarp, cancel]);
 
         var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -94,6 +106,8 @@ internal sealed class MainWindow : Form
     public void UpdateActions(bool canCheck, bool canEditSettings, bool canCancel)
     {
         check.Enabled = canCheck;
+        checkWithWarp.Enabled = canCheck;
+        UpdateConnectButtons();
         settingsPage.Enabled = canEditSettings;
         zapretPage.SetIdle(canEditSettings);
         cancel.Visible = canCancel;
@@ -127,7 +141,21 @@ internal sealed class MainWindow : Form
         }
         SetNote(winner is null ? $"{adapter} · подходящих DNS нет"
             : dnsOnly ? $"{adapter} · рейтинг DNS перед проверкой с WARP" : $"{adapter} · лучший DNS: {winner.Resolver.Address}");
+        UpdateConnectButtons();
         ShowDetails();
+    }
+
+    private void UpdateConnectButtons()
+    {
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            var cell = row.Cells["connect"];
+            var canConnect = check.Enabled && row.Tag is ResolverResult;
+            if (canConnect && cell is not DataGridViewButtonCell)
+                row.Cells[cell.ColumnIndex] = new DataGridViewButtonCell { Value = "Подключить" };
+            else if (!canConnect && cell is DataGridViewButtonCell)
+                row.Cells[cell.ColumnIndex] = new DataGridViewTextBoxCell();
+        }
     }
 
     public void RecordWarpResult(ResolverResult resolver, string domain, string? error)
