@@ -3,7 +3,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 version=${1:-0.6.0~dev}
-assembly_version=${version/~/-}
+assembly_version=${version/\~/-}
 artifacts="$root/artifacts"
 mkdir -p "$artifacts"
 scratch=$(mktemp -d)
