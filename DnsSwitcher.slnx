@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/DnsSwitcher.Admin/DnsSwitcher.Admin.csproj" />
     <Project Path="src/DnsSwitcher.App/DnsSwitcher.App.csproj" />
+    <Project Path="src/DnsSwitcher.Cli/DnsSwitcher.Cli.csproj" />
     <Project Path="src/DnsSwitcher.Core/DnsSwitcher.Core.csproj" />
     <Project Path="src/DnsSwitcher.Infrastructure/DnsSwitcher.Infrastructure.csproj" />
   </Folder>

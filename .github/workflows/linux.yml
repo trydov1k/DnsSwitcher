@@ -1,0 +1,89 @@
+name: Linux build and release
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run automated checks
+        run: dotnet run --project tests/DnsSwitcher.Tests -c Release
+      - name: Build Linux archive
+        run: |
+          dotnet publish src/DnsSwitcher.Cli -c Release -r linux-x64 --self-contained true -o artifacts/linux-x64
+          cp LICENSE artifacts/linux-x64/
+          tar -czf artifacts/DnsSwitcher-linux-x64.tar.gz -C artifacts/linux-x64 .
+      - name: Verify the CLI and per-interface DNS
+        shell: bash
+        run: |
+          package=$(mktemp -d)
+          config=$(mktemp -d)
+          trap 'sudo ip link delete dns-test0 2>/dev/null || true; rm -rf "$package" "$config"' EXIT
+          tar -xzf artifacts/DnsSwitcher-linux-x64.tar.gz -C "$package"
+          cli="$package/dnsswitcher"
+          "$cli" --help
+          test -f "$package/LICENSE"
+          cmp defaults/dns.config "$package/defaults/dns.config"
+          cmp defaults/servicesToUnblock.config "$package/defaults/servicesToUnblock.config"
+
+          sudo systemctl start systemd-resolved
+          sudo ip link add dns-test0 type veth peer name dns-test1
+          sudo ip addr add 192.0.2.10/24 dev dns-test0
+          sudo ip link set dns-test1 up
+          sudo ip link set dns-test0 up
+          sudo resolvectl default-route dns-test0 no
+          sudo resolvectl dns dns-test0 192.0.2.53 2001:db8::53
+          "$cli" interfaces | grep -F dns-test0
+          original=$("$cli" status --interface dns-test0)
+          printf '192.0.2.54 null\n192.0.2.55 null\n' > "$config/dns.config"
+
+          if "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.54; then
+            echo 'DNS changed without root' >&2
+            exit 1
+          fi
+          sudo "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.54
+          status=$("$cli" status --interface dns-test0)
+          test "$status" = 'dns-test0: 192.0.2.54, 2001:db8::53'
+          sudo "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.55
+          sudo "$cli" disconnect --interface dns-test0
+          test "$("$cli" status --interface dns-test0)" = "$original"
+
+          sudo "$cli" connect --interface dns-test0 --config-dir "$config" --dns 192.0.2.54
+          sudo resolvectl dns dns-test0 192.0.2.56
+          if sudo "$cli" disconnect --interface dns-test0; then
+            echo 'External DNS change was overwritten' >&2
+            exit 1
+          fi
+          test "$("$cli" status --interface dns-test0)" = 'dns-test0: 192.0.2.56'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DnsSwitcher-linux-x64
+          path: artifacts/DnsSwitcher-linux-x64.tar.gz
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DnsSwitcher-linux-x64
+      - name: Attach Linux archive to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" DnsSwitcher-linux-x64.tar.gz

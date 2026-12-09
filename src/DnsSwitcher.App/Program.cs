@@ -490,18 +490,6 @@ internal sealed class TrayApplication : ApplicationContext
         await DnsTrialSession.ApplyAsync([command, ..arguments]);
     }
 
-    internal static string AdminError(int status) => status switch
-    {
-        3 => "Windows не применила запрошенный режим DNS. Предыдущие настройки восстановлены.",
-        4 => "Подключение или настройка DNS изменились. Повторите замер.",
-        5 => "Служба DnsSwitcher отклонила запрос приложения.",
-        6 => "Другая операция DNS ещё выполняется.",
-        7 => "Не удалось подтвердить восстановление настроек DNS. Повторите операцию.",
-        8 => "Сначала выключите DNS, назначенный приложением на прежнем адаптере.",
-        9 => "Настройки DNS изменены извне. Текущая конфигурация сохранена.",
-        _ => "Не удалось изменить настройки DNS."
-    };
-
     private void SavePreferences(Guid adapter, bool autoRun, bool autoConnectWarp)
     {
         if (adapter != settings.AdapterId && SwitchJournal.Read().Applied is { } prior &&

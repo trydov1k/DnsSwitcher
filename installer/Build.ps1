@@ -16,5 +16,6 @@ if (Test-Path $publish) {
 
 dotnet publish (Join-Path $root 'src/DnsSwitcher.Admin') -c Release -r win-x64 --self-contained true -o $publish
 dotnet publish (Join-Path $root 'src/DnsSwitcher.App') -c Release -r win-x64 --self-contained true -o $publish
+dotnet publish (Join-Path $root 'src/DnsSwitcher.Cli') -c Release -r win-x64 --self-contained true -o $publish
 Copy-Item (Join-Path $root 'src/DnsSwitcher.App/Assets/dns-on.ico') (Join-Path $publish 'DnsSwitcher.ico')
 & $Compiler "/DAppVersion=$Version" "/DPublishDirectory=$publish" "/DInstallerOutput=$output" (Join-Path $PSScriptRoot 'DnsSwitcher.iss')

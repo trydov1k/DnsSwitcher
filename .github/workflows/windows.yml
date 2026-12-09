@@ -60,6 +60,11 @@ jobs:
           if (!(Test-Path (Join-Path $install 'DnsSwitcher.Admin.exe'))) {
             throw "The administrative companion is missing."
           }
+          $cli = Join-Path $install 'dnsswitcher.exe'
+          & $cli --help
+          if ($LASTEXITCODE -ne 0) { throw "The installed CLI could not start." }
+          & $cli interfaces
+          if ($LASTEXITCODE -ne 0) { throw "The installed CLI could not enumerate interfaces." }
 
           $service = Get-Service -Name DnsSwitcher
           if ($service.Status -ne 'Running') { throw "The DNS service did not start." }
@@ -137,7 +142,7 @@ jobs:
           Set-Content (Join-Path $configuration 'servicesToUnblock.config') 'chatgpt.com'
           $result = Start-Process (Join-Path $install 'unins000.exe') -ArgumentList $flags -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Uninstallation failed: $($result.ExitCode)" }
-          if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or
+          if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or (Test-Path $cli) -or
               (Test-Path (Join-Path $install 'defaults')) -or (Test-Path $appIcon) -or (Test-Path $shortcutPath) -or (Test-Path $uninstall) -or
               (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\DnsSwitcher') -or
               ((Test-Path $run) -and ($null -ne (Get-Item $run).GetValue('DnsSwitcher')))) {
