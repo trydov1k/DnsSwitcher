@@ -6,6 +6,11 @@ namespace DnsSwitcher.App;
 internal sealed class MainWindow : Form
 {
     private readonly Label note = new() { AutoSize = true, Padding = new(8), Dock = DockStyle.Fill };
+    private readonly Label adapterNotice = new()
+    {
+        AutoSize = true, Padding = new(8), Dock = DockStyle.Fill,
+        BackColor = SystemColors.Info, ForeColor = SystemColors.InfoText, Visible = false
+    };
     private readonly Button check = new() { Text = "Проверить DNS", AutoSize = true };
     private readonly CheckBox checkWithWarp = new() { Text = "Проверить с WARP", AutoSize = true, Checked = true };
     private readonly TabControl pages = new() { Dock = DockStyle.Fill };
@@ -79,7 +84,15 @@ internal sealed class MainWindow : Form
         pages.TabPages.Add(settingsPage);
         zapretPage = new ZapretPage(settings.ZapretDirectory, saveZapretDirectory, runZapret);
         pages.TabPages.Add(zapretPage);
-        Controls.Add(pages);
+        var windowLayout = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, Dock = DockStyle.Fill };
+        windowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        windowLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        windowLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        windowLayout.ClientSizeChanged += (_, _) => adapterNotice.MaximumSize = new(
+            Math.Max(1, windowLayout.ClientSize.Width - adapterNotice.Margin.Horizontal), 0);
+        windowLayout.Controls.Add(adapterNotice, 0, 0);
+        windowLayout.Controls.Add(pages, 0, 1);
+        Controls.Add(windowLayout);
         // The results page can be hidden on the first launch.
         void SetInitialSplitterDistance(object? sender, EventArgs args)
         {
@@ -101,15 +114,25 @@ internal sealed class MainWindow : Form
         SetNote("Результаты появятся после проверки DNS.");
     }
 
-    public void SelectSettings() => pages.SelectedTab = settingsPage;
-
-    public void UpdateActions(bool canCheck, bool canEditSettings, bool canCancel)
+    public void SelectSettings()
     {
-        check.Enabled = canCheck;
-        checkWithWarp.Enabled = canCheck;
+        pages.SelectedTab = settingsPage;
+        settingsPage.SelectGeneral();
+    }
+
+    public void SetAdapterIssue(string? message)
+    {
+        adapterNotice.Text = message ?? "";
+        adapterNotice.Visible = message is not null;
+    }
+
+    public void UpdateActions(bool idle, bool canCancel)
+    {
+        check.Enabled = idle;
+        checkWithWarp.Enabled = idle;
         UpdateConnectButtons();
-        settingsPage.Enabled = canEditSettings;
-        zapretPage.SetIdle(canEditSettings);
+        settingsPage.Enabled = idle;
+        zapretPage.SetIdle(idle);
         cancel.Visible = canCancel;
     }
 

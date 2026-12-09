@@ -68,6 +68,10 @@ internal sealed class TrayApplication : ApplicationContext
     private NetworkBinding? reportNetwork;
     private bool writing;
 
+    private string? AdapterIssue => adapterName is not null ? null : settings.AdapterId is null
+        ? "Сетевой адаптер не настроен. Выберите адаптер в настройках и нажмите «Сохранить»."
+        : "Сохранённый сетевой адаптер недоступен. Выберите доступный адаптер и нажмите «Сохранить».";
+
     public TrayApplication(UserSettings settings)
     {
         this.settings = settings;
@@ -119,6 +123,18 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (operation is not null)
             return;
+
+        if (action != Operation.Disable)
+        {
+            RefreshState();
+            if (AdapterIssue is { } issue)
+            {
+                results.SelectSettings();
+                ShowResults();
+                MessageBox.Show(results, issue, "DnsSwitcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
 
         using var lifetime = new CancellationTokenSource();
         operation = lifetime;
@@ -484,7 +500,9 @@ internal sealed class TrayApplication : ApplicationContext
     private void RefreshState()
     {
         adapterName = NetworkBinding.List().FirstOrDefault(item => item.Id == settings.AdapterId)?.Name;
-        adapter.Text = adapterName is null ? "Адаптер не выбран" : $"Адаптер: {adapterName}";
+        adapter.Text = adapterName is not null ? $"Адаптер: {adapterName}"
+            : settings.AdapterId is null ? "Сетевой адаптер не настроен" : "Сетевой адаптер недоступен";
+        results.SetAdapterIssue(AdapterIssue);
         status.ToolTipText = null;
         dnsStatus = "—";
         var connected = false;
@@ -553,10 +571,8 @@ internal sealed class TrayApplication : ApplicationContext
     private void UpdateControls()
     {
         var idle = operation is null;
-        var canCheck = idle && adapterName is not null;
-        enable.Enabled = canCheck;
-        disable.Enabled = exit.Enabled = idle;
-        results.UpdateActions(canCheck, idle, operation is not null && !writing);
+        enable.Enabled = disable.Enabled = exit.Enabled = idle;
+        results.UpdateActions(idle, operation is not null && !writing);
     }
 
     private void Notify(string message, ToolTipIcon kind = ToolTipIcon.Info) =>
