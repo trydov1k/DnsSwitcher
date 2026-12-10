@@ -208,12 +208,14 @@ public sealed class WarpClient
         Regex.Replace(output, @"\x1b\[[0-?]*[ -/]*[@-~]", "")
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+    public static string WindowsExecutablePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        "Cloudflare", "Cloudflare WARP", "warp-cli.exe");
+
     private static async Task<string> RunAsync(string command, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        var installedCli = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "Cloudflare", "Cloudflare WARP", "warp-cli.exe");
+        var installedCli = WindowsExecutablePath;
         var executable = OperatingSystem.IsWindows()
             ? File.Exists(installedCli) ? installedCli : "warp-cli.exe"
             : "/bin/warp-cli";

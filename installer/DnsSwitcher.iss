@@ -54,10 +54,17 @@ russian.InstallingZapret=Установка Zapret 2.0.0…
 english.InstallingZapret=Installing Zapret 2.0.0…
 russian.ZapretInstallFailed=Не удалось установить Zapret. Повторить установку можно на вкладке Zapret в DnsSwitcher.
 english.ZapretInstallFailed=Zapret could not be installed. You can retry from the Zapret tab in DnsSwitcher.
+russian.InstallWarp=Установить Cloudflare WARP
+english.InstallWarp=Install Cloudflare WARP
+russian.InstallingWarp=Загрузка и запуск официального установщика Cloudflare WARP…
+english.InstallingWarp=Downloading and launching the official Cloudflare WARP installer…
+russian.WarpInstallFailed=Установка WARP не завершилась. Повторить установку можно в настройках WARP в DnsSwitcher.
+english.WarpInstallFailed=WARP setup did not complete. You can retry in the WARP settings in DnsSwitcher.
 
 #ifndef ServerBuild
 [Tasks]
 Name: "zapret"; Description: "{cm:InstallZapret}"; Flags: unchecked
+Name: "warp"; Description: "{cm:InstallWarp}"; Flags: unchecked
 #endif
 
 [Files]
@@ -85,6 +92,14 @@ Type: filesandordirs; Name: "{app}\state"
 [Code]
 var
   ExistingInstall: Boolean;
+#ifndef ServerBuild
+  WarpRestartRequired: Boolean;
+
+function NeedRestart(): Boolean;
+begin
+  Result := WarpRestartRequired;
+end;
+#endif
 
 function InitializeSetup(): Boolean;
 begin
@@ -149,6 +164,22 @@ begin
       Log('Zapret 2.0.0 installation failed.');
       if not WizardSilent then
         MsgBox(CustomMessage('ZapretInstallFailed'), mbError, MB_OK);
+    end;
+  end;
+
+  if WizardIsTaskSelected('warp') then
+  begin
+    WizardForm.StatusLabel.Caption := CustomMessage('InstallingWarp');
+    if not Exec(ExpandConstant('{app}\DnsSwitcher.App.exe'), '--setup-warp', ExpandConstant('{app}'),
+                SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      ResultCode := 1;
+    if ResultCode = 3010 then
+      WarpRestartRequired := True
+    else if ResultCode <> 0 then
+    begin
+      Log('Cloudflare WARP installation did not complete.');
+      if not WizardSilent then
+        MsgBox(CustomMessage('WarpInstallFailed'), mbError, MB_OK);
     end;
   end;
 #endif

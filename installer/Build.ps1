@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^[0-9A-Za-z][0-9A-Za-z.+-]*$')]
-    [string] $Version = '0.6.0-dev',
+    [string] $Version = '0.6.2-dev',
     [switch] $Server,
     [string] $Compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 )
