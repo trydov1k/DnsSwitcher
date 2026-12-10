@@ -13,27 +13,34 @@ internal enum ZapretAction { Test, Enable, Disable }
 
 internal sealed class ZapretInstallation
 {
-    private const string MenuPrompt = "Select option (0-12):";
-    private const string StrategyPrompt = "Input option (0-";
+    private const string CurrentProcessName = "winws2";
+    private const string LegacyProcessName = "winws";
+    private static readonly Regex LocalVersion = new("^set \"LOCAL_VERSION=(?<version>[0-9.]+)\"\\r?$",
+        RegexOptions.Multiline | RegexOptions.IgnoreCase);
     private static readonly Regex PausePrompt = new(@"Press any key|нажмите любую клавишу|\.\s*\.\s*\.", RegexOptions.IgnoreCase);
     private string TestScript => Path.Combine(DirectoryPath, "utils", "test zapret.ps1");
     private string ReportDirectory => Path.Combine(DirectoryPath, "utils", "test results");
     public string DirectoryPath { get; }
+    public string Version { get; }
+    private bool IsLegacy => Version == ZapretPackage.LegacyVersion;
+    private string MenuPrompt => IsLegacy ? "Select option (0-12):" : "Select option (0-13):";
+    private string StrategyPrompt => IsLegacy ? "Input option (0-" : "Select option (0-";
 
     public ZapretInstallation(string directory)
     {
         DirectoryPath = Path.GetFullPath(directory);
         var service = Path.Combine(DirectoryPath, "service.bat");
-        if (!File.Exists(service) || !File.Exists(TestScript) ||
-            !File.Exists(Path.Combine(DirectoryPath, "bin", "winws.exe")) ||
-            !Regex.IsMatch(File.ReadAllText(service), $"^set \"LOCAL_VERSION={Regex.Escape(ZapretPackage.Version)}\"\\r?$",
-                RegexOptions.Multiline | RegexOptions.IgnoreCase))
-            throw new InvalidOperationException($"Выберите папку распакованного zapret-discord-youtube {ZapretPackage.Version} с файлом service.bat.");
+        Version = File.Exists(service) ? LocalVersion.Match(File.ReadAllText(service)).Groups["version"].Value : "";
+        var executable = (IsLegacy ? LegacyProcessName : CurrentProcessName) + ".exe";
+        if (Version is not (ZapretPackage.Version or ZapretPackage.LegacyVersion) ||
+            !File.Exists(TestScript) || !File.Exists(Path.Combine(DirectoryPath, "bin", executable)))
+            throw new InvalidOperationException($"Выберите папку распакованного zapret-discord-youtube {ZapretPackage.Version} или {ZapretPackage.LegacyVersion} с файлом service.bat.");
     }
 
     public static (bool Running, string? Strategy) ReadStatus()
     {
-        var processes = Process.GetProcessesByName("winws");
+        Process[] processes = [.. Process.GetProcessesByName(CurrentProcessName),
+            .. Process.GetProcessesByName(LegacyProcessName)];
         try
         {
             if (processes.Length == 0)
@@ -138,6 +145,9 @@ internal sealed class ZapretInstallation
             (strategy is null || !Configurations().Contains(strategy, StringComparer.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Конфигурация из отчёта отсутствует. Запустите тесты заново.");
 
+        if (IsLegacy && IsCurrentProcessRunning())
+            throw new InvalidOperationException("Сначала выключите Zapret 2.0.0 из его папки.");
+
         var current = ReadStatus();
         if (current.Running)
         {
@@ -152,6 +162,14 @@ internal sealed class ZapretInstallation
         {
             await RunTestsAsync();
         }
+    }
+
+    private static bool IsCurrentProcessRunning()
+    {
+        var processes = Process.GetProcessesByName(CurrentProcessName);
+        foreach (var process in processes)
+            process.Dispose();
+        return processes.Length != 0;
     }
 
     private async Task RunServiceMenuAsync(string action, string? strategy)

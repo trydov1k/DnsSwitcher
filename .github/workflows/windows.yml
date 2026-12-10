@@ -85,42 +85,48 @@ jobs:
           }
           $service.Dispose()
 
-          $zapret = Join-Path $env:RUNNER_TEMP 'Zapret fixture'
-          New-Item -ItemType Directory -Path (Join-Path $zapret 'bin'), (Join-Path $zapret 'utils') -Force | Out-Null
-          @'
+          $zapretVariants = @(
+            @{ Version = '1.10.4'; MenuMax = 12; Executable = 'winws.exe' }
+            @{ Version = '2.0.0'; MenuMax = 13; Executable = 'winws2.exe' }
+          )
+          $app = Join-Path $install 'DnsSwitcher.App.exe'
+          foreach ($variant in $zapretVariants) {
+            $zapret = Join-Path $env:RUNNER_TEMP "Zapret fixture $($variant.Version)"
+            New-Item -ItemType Directory -Path (Join-Path $zapret 'bin'), (Join-Path $zapret 'utils') -Force | Out-Null
+          @"
           @echo off
-          set "LOCAL_VERSION=1.10.4"
+          set "LOCAL_VERSION=$($variant.Version)"
           :menu
-          set /p "option=Select option (0-12): "
+          set /p "option=Select option (0-$($variant.MenuMax)): "
           if "%option%"=="0" exit /b
           if not "%option%"=="2" exit /b 2
-          taskkill /IM winws.exe /F
+          taskkill /IM $($variant.Executable) /F
           pause
           goto menu
-          '@ | Set-Content -LiteralPath (Join-Path $zapret 'service.bat')
-          $winws = Join-Path $zapret 'bin/winws.exe'
-          Copy-Item (Join-Path $env:SystemRoot 'System32/cmd.exe') $winws
-          $standalone = Start-Process -FilePath $winws -ArgumentList '/d /c ping -n 45 127.0.0.1 >nul' -PassThru
-          if ($standalone.HasExited) { throw "The Zapret fixture process exited early." }
+          "@ | Set-Content -LiteralPath (Join-Path $zapret 'service.bat')
+            $winws = Join-Path $zapret "bin/$($variant.Executable)"
+            Copy-Item (Join-Path $env:SystemRoot 'System32/cmd.exe') $winws
+            $standalone = Start-Process -FilePath $winws -ArgumentList '/d /c ping -n 45 127.0.0.1 >nul' -PassThru
+            if ($standalone.HasExited) { throw "The Zapret fixture process exited early." }
           @'
           $type = Read-Host "Enter 1 or 2"
           $mode = Read-Host "Enter 1 or 2"
           if ($type -ne '1' -or $mode -ne '1') { exit 2 }
           Set-Content -LiteralPath (Join-Path $PSScriptRoot 'test-input.txt') -Value "$type $mode"
           '@ | Set-Content -LiteralPath (Join-Path $zapret 'utils/test zapret.ps1')
-          $app = Join-Path $install 'DnsSwitcher.App.exe'
-          $test = Start-Process -FilePath $app -ArgumentList ('--zapret-admin Test "' + $zapret + '"') -PassThru
-          if (!$test.WaitForExit(30000)) {
-            $test.Kill()
-            throw "The Zapret test process did not exit."
-          }
-          if (!$standalone.WaitForExit(5000)) {
-            $standalone.Kill()
-            throw "The Zapret test did not stop the existing process before it ran."
-          }
-          $testInput = Join-Path $zapret 'utils/test-input.txt'
-          if ($test.ExitCode -ne 0 -or !(Test-Path $testInput) -or (Get-Content -LiteralPath $testInput) -ne '1 1') {
-            throw "The Zapret test runner did not select standard tests and all configurations."
+            $test = Start-Process -FilePath $app -ArgumentList ('--zapret-admin Test "' + $zapret + '"') -PassThru
+            if (!$test.WaitForExit(30000)) {
+              $test.Kill()
+              throw "The Zapret test process did not exit."
+            }
+            if (!$standalone.WaitForExit(5000)) {
+              $standalone.Kill()
+              throw "The Zapret test did not stop the existing process before it ran."
+            }
+            $testInput = Join-Path $zapret 'utils/test-input.txt'
+            if ($test.ExitCode -ne 0 -or !(Test-Path $testInput) -or (Get-Content -LiteralPath $testInput) -ne '1 1') {
+              throw "The Zapret test runner did not select standard tests and all configurations."
+            }
           }
 
           $appIcon = Join-Path $install 'DnsSwitcher.ico'

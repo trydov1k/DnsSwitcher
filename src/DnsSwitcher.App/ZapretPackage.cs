@@ -5,9 +5,10 @@ namespace DnsSwitcher.App;
 
 internal static class ZapretPackage
 {
-    public const string Version = "1.10.4";
+    public const string Version = "2.0.0";
+    public const string LegacyVersion = "1.10.4";
     private const int SizeLimit = 8 * 1024 * 1024;
-    private const string Digest = "291AF673BD0238506F9548E0E94CA0ABF244000F4C9A06960544FB01C5F97B34";
+    private const string Digest = "D684DD566FF286A4C4FC5615E06455058859F01E98142E2853468A9509AC3D70";
     private const string FolderName = $"zapret-discord-youtube-{Version}";
     private static readonly Uri Source = new(
         $"https://github.com/Flowseal/zapret-discord-youtube/releases/download/{Version}/{FolderName}.zip");

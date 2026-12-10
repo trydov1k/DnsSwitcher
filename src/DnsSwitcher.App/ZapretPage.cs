@@ -23,7 +23,7 @@ internal sealed class ZapretPage : TabPage
     private string? directory;
     private ZapretReport? report;
     private bool idle = true;
-    private bool available;
+    private string? installedVersion;
 
     public ZapretPage(string? directory, Action<string> saveDirectory, Func<Task<ZapretInstallation>> installZapret,
         Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> run) : base("Zapret")
@@ -178,14 +178,14 @@ internal sealed class ZapretPage : TabPage
     private void LoadReport()
     {
         report = null;
-        available = false;
+        installedVersion = null;
         message.Text = "";
         try
         {
             if (directory is not null)
             {
                 var installation = new ZapretInstallation(directory);
-                available = true;
+                installedVersion = installation.Version;
                 report = installation.LatestReport();
             }
         }
@@ -216,9 +216,11 @@ internal sealed class ZapretPage : TabPage
     private void UpdateButtons()
     {
         choose.Enabled = idle;
-        install.Visible = !available;
+        install.Visible = installedVersion != ZapretPackage.Version;
+        install.Text = installedVersion is null ? $"Установить Zapret {ZapretPackage.Version}"
+            : $"Перейти на Zapret {ZapretPackage.Version}";
         install.Enabled = idle;
-        test.Enabled = enable.Enabled = disable.Enabled = idle && available;
+        test.Enabled = enable.Enabled = disable.Enabled = idle && installedVersion is not null;
     }
 
     protected override void Dispose(bool disposing)

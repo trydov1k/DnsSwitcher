@@ -55,9 +55,9 @@ DnsSwitcher проверяет, через какие DNS-серверы отк�
 
 ## Zapret
 
-На вкладке **Zapret** нажмите **«Установить Zapret 1.10.4»**, чтобы скачать и распаковать проверенный архив из релиза Flowseal. Можно также выбрать папку уже распакованного `zapret-discord-youtube 1.10.4` с файлом `service.bat`. Приложение сохраняет путь и открывает доступ к командам. После установки Zapret можно запустить тест конфигураций и выбрать стратегию. Вкладка показывает состояние процесса и активную стратегию, если её удалось определить.
+На вкладке **Zapret** нажмите **«Установить Zapret 2.0.0»**. Если в приложении выбрана папка Flowseal 1.10.4, доступна кнопка **«Перейти на Zapret 2.0.0»**. DnsSwitcher скачивает официальный ZIP Flowseal, проверяет SHA-256, распаковывает его в отдельную папку версии в `%ProgramFiles%\DnsSwitcher Components` и выбирает новую папку. Установленные компоненты сохраняются при удалении DnsSwitcher.
 
-В v0.4.0 поддерживается версия Zapret 1.10.4. DnsSwitcher проверяет SHA-256 архива и устанавливает его в отдельную папку `%ProgramFiles%\DnsSwitcher Components`. Эта папка и клиент WARP сохраняются при удалении DnsSwitcher.
+После перехода запустите тест конфигураций и включите Zapret по результатам нового отчёта. Если нужно вернуться к 1.10.4, сначала выключите Zapret 2.0.0, затем выберите прежнюю папку с `service.bat`. Через **«Выбрать папку с Zapret»** также можно указать уже распакованный Flowseal 2.0.0.
 
 - **«Тест конфигураций Zapret»** отключает WARP, возвращает DNS выбранного адаптера в автоматический режим, останавливает активный Zapret и запускает все конфигурации в стандартном режиме HTTP/ping. Отчёт остаётся на вкладке. После теста предыдущие подключения выключены.
 - **«Включить Zapret»** запускает лучшую стратегию из последнего отчёта. Если отчёту больше суток, можно повторить тесты или сразу использовать прежний результат.
@@ -125,7 +125,7 @@ dotnet run --project tests/DnsSwitcher.Tests -c Release
 
 Код DnsSwitcher распространяется по [лицензии MIT](LICENSE). Устанавливаемые по запросу сторонние компоненты сохраняют свои условия.
 
-- [Flowseal Zapret 1.10.4](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/1.10.4) и [bol-van Zapret](https://github.com/bol-van/zapret) распространяются по MIT. В архиве Flowseal также присутствуют [WinDivert](https://github.com/basil00/WinDivert/blob/master/LICENSE) под LGPL 3.0 или GPL 2.0 и библиотека [Cygwin](https://cygwin.com/licensing.html) под LGPL 3.0 или более поздней версии.
+- [Flowseal Zapret 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0) и [bol-van Zapret2](https://github.com/bol-van/zapret2) распространяются по MIT. В архиве Flowseal также присутствуют [WinDivert](https://github.com/basil00/WinDivert/blob/master/LICENSE) под LGPL 3.0 или GPL 2.0 и библиотека [Cygwin](https://cygwin.com/licensing.html) под LGPL 3.0 или более поздней версии.
 - [Cloudflare WARP](https://developers.cloudflare.com/warp-client/get-started/windows/) распространяется на [условиях Cloudflare](https://www.cloudflare.com/application/terms/).
 
 ## Обновление DnsSwitcher
