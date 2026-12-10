@@ -15,7 +15,7 @@ static async Task<int> RunAsync(string[] args)
           dnsswitcher interfaces
           dnsswitcher status --interface <имя>
           dnsswitcher test --interface <имя> [--plain] [--warp] [--config-dir <путь>]
-          dnsswitcher connect --interface <имя> [--dns <IPv4> | --warp] [--plain] [--config-dir <путь>]
+          dnsswitcher connect --interface <имя> [--dns <IPv4>] [--warp] [--plain] [--config-dir <путь>]
           dnsswitcher disconnect --interface <имя>
           dnsswitcher warp <status|verify|traffic-only|start|stop>
           dnsswitcher zapret <status|start|stop|test>
@@ -114,7 +114,7 @@ static async Task<int> RunWindowsAsync(Options options, CancellationToken cancel
             template?.AbsoluteUri ?? "null", network.Fingerprint]);
     }
 
-    async Task<int> WithWarpAsync(ResolverResult[] report)
+    async Task<int> WithWarpAsync(ResolverResult[] report, bool selectedOnly)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException();
@@ -124,7 +124,7 @@ static async Task<int> RunWindowsAsync(Options options, CancellationToken cancel
             await trial.RevertAsync();
         else
             await trial.KeepAsync();
-        return WarpResult(winner, passed);
+        return WarpResult(winner, passed, selectedOnly);
     }
 }
 
@@ -179,7 +179,7 @@ static async Task<int> RunLinuxAsync(Options options, CancellationToken cancella
         return backend.ApplyAsync(network, resolver.Address, cancellation);
     }
 
-    async Task<int> WithWarpAsync(ResolverResult[] report)
+    async Task<int> WithWarpAsync(ResolverResult[] report, bool selectedOnly)
     {
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException();
@@ -191,12 +191,12 @@ static async Task<int> RunLinuxAsync(Options options, CancellationToken cancella
                 candidate => apply(candidate.Resolver.Address), cancellation);
             return winner is not null;
         }, cancellation);
-        return WarpResult(winner, passed);
+        return WarpResult(winner, passed, selectedOnly);
     }
 }
 
 static async Task<int> MeasureOrConnectAsync(Options options, NetworkBinding network, string defaultDirectory,
-    Func<Resolver, Uri?, Task> apply, Func<ResolverResult[], Task<int>> withWarp, CancellationToken cancellation)
+    Func<Resolver, Uri?, Task> apply, Func<ResolverResult[], bool, Task<int>> withWarp, CancellationToken cancellation)
 {
     string ReadConfig(string name)
     {
@@ -216,6 +216,8 @@ static async Task<int> MeasureOrConnectAsync(Options options, NetworkBinding net
         selected = resolvers.FirstOrDefault(item => item.Enabled && item.Address.Equals(address))
             ?? throw new InvalidOperationException("Указанный DNS отсутствует среди включённых записей dns.config.");
         template = selected.Template;
+        if (options.Warp)
+            return await withWarp([new ResolverResult(selected, template, 0, [])], true);
     }
     else
     {
@@ -240,7 +242,7 @@ static async Task<int> MeasureOrConnectAsync(Options options, NetworkBinding net
             return 3;
         }
         if (options.Warp)
-            return await withWarp(report);
+            return await withWarp(report, false);
         if (options.Command == "test")
             return 0;
 
@@ -273,6 +275,7 @@ static async Task<(ResolverResult? Winner, int Passed)> CheckWithWarpAsync(Resol
         {
             await apply(candidate);
             await warp.EnsureConnectedAsync(token);
+            token.ThrowIfCancellationRequested();
             var passed = true;
             foreach (var site in candidate.Sites)
             {
@@ -295,10 +298,11 @@ static async Task<(ResolverResult? Winner, int Passed)> CheckWithWarpAsync(Resol
     }
 }
 
-static int WarpResult(ResolverResult? winner, int passed)
+static int WarpResult(ResolverResult? winner, int passed, bool selectedOnly)
 {
     if (winner is not null)
-        Console.WriteLine($"Назначен {winner.Resolver.Address}. Все домены прошли проверку с WARP.");
+        Console.WriteLine(selectedOnly ? $"Назначен {winner.Resolver.Address}. WARP подключён."
+            : $"Назначен {winner.Resolver.Address}. Все домены прошли проверку с WARP.");
     else
         Console.WriteLine($"Проверка с WARP завершена. Подходящих DNS: {passed}. Предыдущий DNS восстановлен.");
     return passed > 0 ? 0 : 3;
@@ -354,8 +358,6 @@ internal sealed record Options(string Command, string? Interface, string? Config
         }
         if (command != "interfaces" && adapter is null)
             throw new ArgumentException("Укажите --interface. Список доступен через dnsswitcher interfaces.");
-        if (address is not null && withWarp)
-            throw new ArgumentException("Для прямого выбора DNS используйте --dns. Проверка с WARP подбирает DNS.");
         return new(command, adapter, configDirectory, address, plain, withWarp);
     }
 

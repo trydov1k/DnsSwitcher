@@ -3,6 +3,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.6.0-dev</Version>
+    <Version>0.6.2-dev</Version>
   </PropertyGroup>
 </Project>

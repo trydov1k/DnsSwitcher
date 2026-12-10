@@ -278,7 +278,11 @@ internal sealed class MainWindow : Window
         var name = RequireInterface();
         if (measuredInterface != name || results.SelectedItem is not Candidate candidate)
             throw new InvalidOperationException("Проверьте DNS и выберите сервер из результатов для текущего интерфейса.");
-        return DisplayAsync(notice, true, "connect", "--interface", name, "--config-dir", configDirectory, "--dns", candidate.Address);
+        string[] arguments = ["connect", "--interface", name, "--config-dir", configDirectory, "--dns", candidate.Address];
+        if (preferences.AutoConnectWarp)
+            arguments = [..arguments, "--warp"];
+
+        return DisplayAsync(notice, true, arguments);
     }
 
     private async Task DisconnectAsync()

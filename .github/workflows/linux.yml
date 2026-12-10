@@ -74,7 +74,7 @@ jobs:
         run: |
           package=$(mktemp -d)
           test ! -e /bin/warp-cli
-          trap 'sudo rm -f /run/systemd/system/zapret2.service /bin/warp-cli /run/dnsswitcher-ci-warp; sudo systemctl daemon-reload; rm -rf "$package"' EXIT
+          trap 'sudo ip link delete dns-test0 2>/dev/null || true; sudo rm -f /run/systemd/system/zapret2.service /bin/warp-cli /run/dnsswitcher-ci-warp /run/dnsswitcher-ci-warp-fail; sudo systemctl daemon-reload; rm -rf "$package"' EXIT
           dpkg-deb -x artifacts/DnsSwitcher-Linux-Desktop-x64.deb "$package"
           desktop="$package/opt/dnsswitcher/dnsswitcher-desktop"
           cli="$package/opt/dnsswitcher/dnsswitcher"
@@ -88,7 +88,7 @@ jobs:
             mode) test "$2" = tunnel_only ;;
             settings) echo 'Mode: TunnelOnly' ;;
             status) if test -f "$state"; then echo 'Status update: Connected'; else echo 'Status update: Disconnected'; fi ;;
-            connect) touch "$state" ;;
+            connect) test ! -f "$state-fail" || exit 1; touch "$state" ;;
             disconnect) rm -f "$state" ;;
             *) exit 2 ;;
           esac
@@ -98,6 +98,28 @@ jobs:
           sudo "$cli" warp start | grep -Fx 'WARP подключён.'
           "$cli" warp status | grep -Fx 'подключён'
           sudo "$cli" warp stop | grep -Fx 'WARP отключён.'
+          sudo systemctl start systemd-resolved
+          sudo ip link add dns-test0 type veth peer name dns-test1
+          sudo ip addr add 192.0.2.10/24 dev dns-test0
+          sudo ip link set dns-test1 up
+          sudo ip link set dns-test0 up
+          sudo resolvectl default-route dns-test0 no
+          sudo resolvectl dns dns-test0 192.0.2.53 2001:db8::53
+          printf '192.0.2.54 null\n192.0.2.55 null\n' > "$package/dns.config"
+          sudo "$cli" connect --interface dns-test0 --config-dir "$package" --dns 192.0.2.54 --warp
+          test "$("$cli" status --interface dns-test0)" = 'dns-test0: 192.0.2.54, 2001:db8::53'
+          "$cli" warp status | grep -Fx 'подключён'
+
+          sudo touch /run/dnsswitcher-ci-warp-fail
+          if sudo "$cli" connect --interface dns-test0 --config-dir "$package" --dns 192.0.2.55 --warp; then
+            echo 'Connect succeeded after WARP failed' >&2
+            exit 1
+          fi
+          test "$("$cli" status --interface dns-test0)" = 'dns-test0: 192.0.2.54, 2001:db8::53'
+          "$cli" warp status | grep -Fx 'отключён'
+          sudo "$cli" disconnect --interface dns-test0
+          test "$("$cli" status --interface dns-test0)" = 'dns-test0: 192.0.2.53, 2001:db8::53'
+
           printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n' |
             sudo tee /run/systemd/system/zapret2.service >/dev/null
           sudo systemctl daemon-reload

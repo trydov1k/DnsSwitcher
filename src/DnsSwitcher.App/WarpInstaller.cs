@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using DnsSwitcher.Infrastructure;
 
 namespace DnsSwitcher.App;
 
@@ -6,8 +7,11 @@ internal static class WarpInstaller
 {
     private static readonly Uri Source = new("https://downloads.cloudflareclient.com/v1/download/windows/ga");
 
-    public static async Task InstallAsync(CancellationToken cancellation)
+    public static async Task<bool> InstallIfMissingAsync(CancellationToken cancellation, bool fromSetup = false)
     {
+        if (fromSetup ? File.Exists(WarpClient.WindowsExecutablePath) : await new WarpClient().IsInstalledAsync(cancellation))
+            return false;
+
         var temporary = Directory.CreateTempSubdirectory("dnsswitcher-warp-");
         try
         {
@@ -28,11 +32,13 @@ internal static class WarpInstaller
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось открыть установщик WARP.");
             await process.WaitForExitAsync();
             if (process.ExitCode == 3010)
-                throw new InvalidOperationException("WARP установлен. Перезагрузите Windows для завершения установки.");
+                return true;
             if (process.ExitCode == 1602)
                 throw new InvalidOperationException("Установка WARP отменена.");
             if (process.ExitCode != 0)
                 throw new InvalidOperationException($"Установщик WARP завершился с кодом {process.ExitCode}.");
+
+            return false;
         }
         finally
         {

@@ -10,11 +10,14 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args is ["--setup-zapret"])
+        if (args is ["--setup-zapret" or "--setup-warp"])
         {
             try
             {
-                ZapretPackage.InstallAsync(CancellationToken.None, elevated: true).GetAwaiter().GetResult();
+                if (args[0] == "--setup-zapret")
+                    ZapretPackage.InstallAsync(CancellationToken.None, elevated: true).GetAwaiter().GetResult();
+                else if (WarpInstaller.InstallIfMissingAsync(CancellationToken.None, fromSetup: true).GetAwaiter().GetResult())
+                    Environment.ExitCode = 3010;
             }
             catch (Exception error)
             {
@@ -182,7 +185,10 @@ internal sealed class TrayApplication : ApplicationContext
                         resolver.Template == selected.Resolver.Template))
                     throw new InvalidOperationException("Запись DNS изменилась. Повторите замер.");
 
-                await ApplyResolverAsync(checkedNetwork, selected);
+                if (settings.AutoConnectWarp)
+                    await RunWithWarpAsync(checkedNetwork, [], keepWinner: true, lifetime.Token, selected);
+                else
+                    await ApplyResolverAsync(checkedNetwork, selected);
                 return;
             }
 
@@ -327,12 +333,10 @@ internal sealed class TrayApplication : ApplicationContext
 
     private Task<bool> InstallWarpAsync() => RunExclusiveAsync(async cancellation =>
     {
-        var warp = new WarpClient();
-        if (await warp.IsInstalledAsync(cancellation))
-            return true;
+        if (await WarpInstaller.InstallIfMissingAsync(cancellation))
+            throw new InvalidOperationException("WARP установлен. Перезагрузите Windows для завершения установки.");
 
-        await WarpInstaller.InstallAsync(cancellation);
-        return await warp.IsInstalledAsync(cancellation);
+        return await new WarpClient().IsInstalledAsync(cancellation);
     });
 
     private Task<ZapretReport?> RunZapretAsync(ZapretInstallation installation, ZapretAction action, string? strategy) =>
@@ -435,27 +439,36 @@ internal sealed class TrayApplication : ApplicationContext
     }
 
     private async Task RunWithWarpAsync(NetworkBinding network, ResolverResult[] report, bool keepWinner,
-        CancellationToken cancellation)
+        CancellationToken cancellation, ResolverResult? selected = null)
     {
         var warp = new WarpClient();
         await warp.VerifyModeAsync(cancellation);
         await DisconnectWarpAsync(warp, cancellation);
         await using var trial = await DnsTrialSession.StartAsync(network, cancellation);
-        var probe = new NetworkProbe();
 
-        ResolverResult? winner;
-        int passed;
+        async Task AssignAndConnectAsync(ResolverResult candidate, CancellationToken token)
+        {
+            results.SetNote($"Назначаем DNS {candidate.Resolver.Address}…");
+            await trial.ApplyAsync(candidate);
+            token.ThrowIfCancellationRequested();
+            await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", token);
+        }
+
+        ResolverResult? winner = selected;
+        var passed = 0;
         try
         {
-            (winner, passed) = await CandidateSelection.CheckWithWarpAsync(report, keepWinner, async (candidate, token) =>
+            if (selected is not null)
+                await AssignAndConnectAsync(selected, cancellation);
+            else
             {
-                var address = candidate.Resolver.Address;
-                results.SetNote($"Назначаем для проверки DNS {address}…");
-                await trial.ApplyAsync(candidate);
-                token.ThrowIfCancellationRequested();
-                await ConnectWarpAsync(warp, "Ожидаем подключения Cloudflare WARP", token);
-                return await CheckWarpCandidateAsync(warp, probe, candidate, token);
-            }, token => DisconnectWarpAsync(warp, token), cancellation);
+                var probe = new NetworkProbe();
+                (winner, passed) = await CandidateSelection.CheckWithWarpAsync(report, keepWinner, async (candidate, token) =>
+                {
+                    await AssignAndConnectAsync(candidate, token);
+                    return await CheckWarpCandidateAsync(warp, probe, candidate, token);
+                }, token => DisconnectWarpAsync(warp, token), cancellation);
+            }
             cancellation.ThrowIfCancellationRequested();
 
             if (winner is not null)
@@ -486,7 +499,9 @@ internal sealed class TrayApplication : ApplicationContext
             return;
         }
 
-        var success = $"Назначен DNS {winner.Resolver.Address}. Все домены прошли проверку с WARP.";
+        var success = selected is null
+            ? $"Назначен DNS {winner.Resolver.Address}. Все домены прошли проверку с WARP."
+            : $"Назначен DNS {winner.Resolver.Address}. WARP подключён.";
         results.SetNote(success);
         Notify(success);
     }
