@@ -23,12 +23,13 @@ internal sealed class ZapretPage : TabPage
     private string? directory;
     private ZapretReport? report;
     private bool idle = true;
-    private bool available;
+    private string? installedVersion;
+    private bool upgradeOffered;
 
     public ZapretPage(string? directory, Action<string> saveDirectory, Func<Task<ZapretInstallation>> installZapret,
         Func<ZapretInstallation, ZapretAction, string?, Task<ZapretReport?>> run) : base("Zapret")
     {
-        this.directory = directory;
+        this.directory = ZapretPackage.FindInstalled(directory)?.DirectoryPath ?? directory;
         this.saveDirectory = saveDirectory;
         this.installZapret = installZapret;
         this.run = run;
@@ -61,7 +62,7 @@ internal sealed class ZapretPage : TabPage
         disable.Click += async (_, _) => await ExecuteAsync(ZapretAction.Disable);
 
         refresh.Tick += (_, _) => RefreshStatus();
-        VisibleChanged += (_, _) =>
+        VisibleChanged += async (_, _) =>
         {
             refresh.Enabled = Visible;
             if (!Visible)
@@ -71,6 +72,16 @@ internal sealed class ZapretPage : TabPage
                 LoadReport();
             else
                 RefreshStatus();
+
+            if (idle && !upgradeOffered && installedVersion == ZapretPackage.LegacyVersion)
+            {
+                upgradeOffered = true;
+                var choice = MessageBox.Show(this,
+                    $"Найден Zapret {installedVersion}. Перейти на Zapret {ZapretPackage.Version}?",
+                    "Обновление Zapret", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (choice == DialogResult.Yes)
+                    await InstallAsync();
+            }
         };
         UpdateButtons();
     }
@@ -178,14 +189,14 @@ internal sealed class ZapretPage : TabPage
     private void LoadReport()
     {
         report = null;
-        available = false;
+        installedVersion = null;
         message.Text = "";
         try
         {
             if (directory is not null)
             {
                 var installation = new ZapretInstallation(directory);
-                available = true;
+                installedVersion = installation.Version;
                 report = installation.LatestReport();
             }
         }
@@ -216,9 +227,11 @@ internal sealed class ZapretPage : TabPage
     private void UpdateButtons()
     {
         choose.Enabled = idle;
-        install.Visible = !available;
+        install.Visible = installedVersion != ZapretPackage.Version;
+        install.Text = installedVersion is null ? $"Установить Zapret {ZapretPackage.Version}"
+            : $"Перейти на Zapret {ZapretPackage.Version}";
         install.Enabled = idle;
-        test.Enabled = enable.Enabled = disable.Enabled = idle && available;
+        test.Enabled = enable.Enabled = disable.Enabled = idle && installedVersion is not null;
     }
 
     protected override void Dispose(bool disposing)

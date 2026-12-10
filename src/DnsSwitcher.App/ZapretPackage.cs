@@ -5,9 +5,10 @@ namespace DnsSwitcher.App;
 
 internal static class ZapretPackage
 {
-    public const string Version = "1.10.4";
+    public const string Version = "2.0.0";
+    public const string LegacyVersion = "1.10.4";
     private const int SizeLimit = 8 * 1024 * 1024;
-    private const string Digest = "291AF673BD0238506F9548E0E94CA0ABF244000F4C9A06960544FB01C5F97B34";
+    private const string Digest = "D684DD566FF286A4C4FC5615E06455058859F01E98142E2853468A9509AC3D70";
     private const string FolderName = $"zapret-discord-youtube-{Version}";
     private static readonly Uri Source = new(
         $"https://github.com/Flowseal/zapret-discord-youtube/releases/download/{Version}/{FolderName}.zip");
@@ -15,24 +16,56 @@ internal static class ZapretPackage
     private static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         "DnsSwitcher Components");
 
-    public static async Task<ZapretInstallation> InstallAsync(CancellationToken cancellation)
+    public static ZapretInstallation? FindInstalled(string? preferredDirectory) =>
+        TryOpen(preferredDirectory) ?? FindManaged(Version) ?? FindManaged(LegacyVersion);
+
+    private static ZapretInstallation? FindManaged(string version)
+    {
+        var installation = TryOpen(Path.Combine(Root, $"zapret-discord-youtube-{version}"));
+        return installation?.Version == version ? installation : null;
+    }
+
+    private static ZapretInstallation? TryOpen(string? directory)
+    {
+        if (!Directory.Exists(directory))
+            return null;
+
+        try { return new ZapretInstallation(directory!); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    public static async Task<ZapretInstallation> InstallAsync(CancellationToken cancellation, bool elevated = false)
     {
         var destination = Path.Combine(Root, FolderName);
         if (Directory.Exists(destination))
-            return new ZapretInstallation(destination);
+            return OpenCurrent(destination);
 
         var temporary = Directory.CreateTempSubdirectory("dnsswitcher-zapret-");
         try
         {
             var archive = Path.Combine(temporary.FullName, FolderName + ".zip");
             await DependencyDownload.SaveAsync(Source, archive, SizeLimit, cancellation);
-            await ZapretInstallation.RunAsAdministratorAsync("--install-zapret", archive);
-            return new ZapretInstallation(destination);
+            if (elevated)
+                InstallElevated(archive);
+            else
+                await ZapretInstallation.RunAsAdministratorAsync("--install-zapret", archive);
+            return OpenCurrent(destination);
         }
         finally
         {
             temporary.Delete(recursive: true);
         }
+    }
+
+    private static ZapretInstallation OpenCurrent(string directory)
+    {
+        var installation = new ZapretInstallation(directory);
+        if (installation.Version != Version)
+            throw new InvalidDataException($"В папке компонентов ожидался Zapret {Version}.");
+        return installation;
     }
 
     public static void InstallElevated(string archive)
@@ -46,7 +79,7 @@ internal static class ZapretPackage
         var destination = Path.Combine(root.FullName, FolderName);
         if (Directory.Exists(destination))
         {
-            _ = new ZapretInstallation(destination);
+            _ = OpenCurrent(destination);
             return;
         }
 

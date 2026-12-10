@@ -10,6 +10,20 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--setup-zapret"])
+        {
+            try
+            {
+                ZapretPackage.InstallAsync(CancellationToken.None, elevated: true).GetAwaiter().GetResult();
+            }
+            catch (Exception error)
+            {
+                Debug.WriteLine(error);
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
+
         if (args.Length != 0 && args[0] is "--zapret-admin" or "--install-zapret")
         {
             try
