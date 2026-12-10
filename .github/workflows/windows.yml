@@ -41,10 +41,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $setup = Resolve-Path 'artifacts/installer/DnsSwitcher-Setup-x64.exe'
           $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-          $result = Start-Process $setup -ArgumentList $flags -PassThru -Wait
+          $result = Start-Process $setup -ArgumentList ($flags + ' /TASKS=zapret') -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Installation failed: $($result.ExitCode)" }
 
           $install = Join-Path $env:ProgramFiles 'DnsSwitcher'
+          $managedZapret = Join-Path $env:ProgramFiles 'DnsSwitcher Components/zapret-discord-youtube-2.0.0'
+          if (!(Test-Path (Join-Path $managedZapret 'bin/winws2.exe')) -or
+              (Select-String -LiteralPath (Join-Path $managedZapret 'service.bat') -Pattern '^set "LOCAL_VERSION=2\.0\.0"$' -Quiet) -ne $true) {
+            throw 'The optional task did not install Flowseal Zapret 2.0.0.'
+          }
+          if (Get-Service -Name zapret -ErrorAction SilentlyContinue) {
+            throw 'Installing the package must not register the Zapret service.'
+          }
           foreach ($file in @('dns.config', 'servicesToUnblock.config')) {
             $source = Join-Path 'defaults' $file
             $installed = Join-Path (Join-Path $install 'defaults') $file
@@ -149,6 +157,9 @@ jobs:
           Set-Content (Join-Path $configuration 'servicesToUnblock.config') 'chatgpt.com'
           $result = Start-Process (Join-Path $install 'unins000.exe') -ArgumentList $flags -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Uninstallation failed: $($result.ExitCode)" }
+          if (!(Test-Path (Join-Path $managedZapret 'bin/winws2.exe'))) {
+            throw 'The uninstaller removed the managed Zapret package.'
+          }
           if ((Test-Path $configuration) -or (Test-Path (Join-Path $install 'DnsSwitcher.App.exe')) -or (Test-Path $cli) -or
               (Test-Path (Join-Path $install 'defaults')) -or (Test-Path $appIcon) -or (Test-Path $shortcutPath) -or (Test-Path $uninstall) -or
               (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\DnsSwitcher') -or

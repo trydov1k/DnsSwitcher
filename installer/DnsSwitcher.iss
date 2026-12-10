@@ -34,6 +34,7 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
+UsePreviousTasks=no
 UninstallDisplayIcon={app}\DnsSwitcher.ico,0
 
 [Languages]
@@ -47,6 +48,17 @@ english.ConfirmUninstall=Remove %1, including its DNS and site lists and setting
 [CustomMessages]
 russian.LaunchDnsSwitcher=Запустить DnsSwitcher
 english.LaunchDnsSwitcher=Launch DnsSwitcher
+russian.InstallZapret=Установить или обновить Zapret 2.0.0
+english.InstallZapret=Install or upgrade to Zapret 2.0.0
+russian.InstallingZapret=Установка Zapret 2.0.0…
+english.InstallingZapret=Installing Zapret 2.0.0…
+russian.ZapretInstallFailed=Не удалось установить Zapret. Повторить установку можно на вкладке Zapret в DnsSwitcher.
+english.ZapretInstallFailed=Zapret could not be installed. You can retry from the Zapret tab in DnsSwitcher.
+
+#ifndef ServerBuild
+[Tasks]
+Name: "zapret"; Description: "{cm:InstallZapret}"; Flags: unchecked
+#endif
 
 [Files]
 Source: "{#PublishDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -126,6 +138,20 @@ begin
   if not Exec(ExpandConstant('{app}\DnsSwitcher.Admin.exe'), 'install-service', ExpandConstant('{app}'),
               SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
     RaiseException('Unable to install or start the DnsSwitcher service.');
+
+#ifndef ServerBuild
+  if WizardIsTaskSelected('zapret') then
+  begin
+    WizardForm.StatusLabel.Caption := CustomMessage('InstallingZapret');
+    if not Exec(ExpandConstant('{app}\DnsSwitcher.App.exe'), '--setup-zapret', ExpandConstant('{app}'),
+                SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    begin
+      Log('Zapret 2.0.0 installation failed.');
+      if not WizardSilent then
+        MsgBox(CustomMessage('ZapretInstallFailed'), mbError, MB_OK);
+    end;
+  end;
+#endif
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
