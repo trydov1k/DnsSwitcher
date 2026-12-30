@@ -1,138 +1,97 @@
 # DnsSwitcher
 
-DnsSwitcher проверяет, через какие DNS-серверы открываются выбранные сайты, сравнивает стабильность и задержку ответов и назначает подходящий IPv4 DNS.
+**English** · [Русский](README.ru.md) · [Releases](https://github.com/trydov1k/DnsSwitcher/releases) · [MIT](LICENSE)
 
-## Какую сборку выбрать
+DnsSwitcher compares IPv4 DNS servers by response time, reliability and access to the sites you choose. Apply the best result or pick a server for a specific network interface on Windows or Linux.
 
-| Сборка | Файл релиза | Управление |
-|---|---|---|
-| Windows 11 Desktop x64 | `DnsSwitcher-Setup-x64.exe` | Окно и область уведомлений Windows |
-| Windows 11 Server x64 | `DnsSwitcher-Server-Setup-x64.exe` | Командная строка и служба DnsSwitcher |
-| Linux Desktop x64 (Debian/Ubuntu) | `DnsSwitcher-Linux-Desktop-x64.deb` | Графическое приложение, X11 или XWayland |
-| Linux Server x64 | `DnsSwitcher-Linux-Server-x64.tar.gz` | Командная строка |
+## Downloads
 
-У Windows Desktop и Server общий системный сервис и путь установки. Для смены редакции сохраните нужные пользовательские конфиги и удалите предыдущую редакцию в параметрах Windows.
+| Platform | Download for x64 | Interface |
+| --- | --- | --- |
+| Windows 11 Desktop | [DnsSwitcher-Setup-x64.exe](https://github.com/trydov1k/DnsSwitcher/releases/latest/download/DnsSwitcher-Setup-x64.exe) | Window and system tray |
+| Windows 11 Server | [DnsSwitcher-Server-Setup-x64.exe](https://github.com/trydov1k/DnsSwitcher/releases/latest/download/DnsSwitcher-Server-Setup-x64.exe) | CLI and Windows service |
+| Linux Desktop (Debian/Ubuntu) | [DnsSwitcher-Linux-Desktop-x64.deb](https://github.com/trydov1k/DnsSwitcher/releases/latest/download/DnsSwitcher-Linux-Desktop-x64.deb) | GUI on X11 or XWayland |
+| Linux Server | [DnsSwitcher-Linux-Server-x64.tar.gz](https://github.com/trydov1k/DnsSwitcher/releases/latest/download/DnsSwitcher-Linux-Server-x64.tar.gz) | CLI |
 
-## Установка на Windows 11 x64
+**Before switching**, record any manually configured DNS addresses. On Windows, disconnecting enables automatic IPv4 DNS. On Linux, it restores the previous DNS list.
 
-1. Откройте [последний релиз DnsSwitcher](https://github.com/trydov1k/DnsSwitcher/releases/latest) и скачайте `DnsSwitcher-Setup-x64.exe` из раздела **Assets**.
-2. Запустите установщик и подтвердите установку службы DnsSwitcher. Эта служба меняет системный DNS по командам приложения. Отдельная установка .NET не требуется.
-3. В мастере можно отметить **«Установить или обновить Zapret 2.0.0»** или **«Установить Cloudflare WARP»**. Для WARP мастер скачивает MSI напрямую с Cloudflare, проверяет подпись и открывает штатный установщик. Завершите настройку и примите условия в клиенте Cloudflare. [Условия Cloudflare](https://www.cloudflare.com/application/terms/)
-4. Оставьте включённой галочку **«Запустить DnsSwitcher»** в конце установки или запустите программу из меню **«Пуск»**.
+For a first check without changing system DNS, use the [CLI](#command-line) command `test` without `--warp`.
 
-## Первый запуск и выбор адаптера
+## Desktop setup
 
-**Перед первой проверкой DNS или подключением обязательно выберите сетевой адаптер.** При первом запуске DnsSwitcher откроет вкладку настроек автоматически.
+**Windows 11.** Run the Desktop installer and approve the DnsSwitcher service. It applies DNS settings on behalf of the app. No separate .NET installation is needed. The Desktop and Server editions share the same service and installation directory. Save your custom configuration and uninstall the current edition before switching.
 
-1. Откройте **«Настройки» → «Основные»**.
-2. В поле **«Сетевой адаптер»** выберите интерфейс, через который компьютер подключён к интернету. Для беспроводного подключения выберите Wi‑Fi, для кабельного — Ethernet.
-3. Нажмите **«Сохранить»**. Пока выбор не сохранён, приложение показывает предупреждение. При попытке проверить DNS или подключиться без настроенного адаптера DnsSwitcher откроет основные настройки и предложит выбрать и сохранить адаптер.
+**Debian or Ubuntu.** From the download directory, run
 
-## Проверка и переключение DNS
+```sh
+sudo apt install ./DnsSwitcher-Linux-Desktop-x64.deb
+```
 
-> [!IMPORTANT]
-> Список сторонних DNS-серверов в поставляемом `dns.config` приведён для примера. Операторы этих серверов могут видеть и журналировать DNS-запросы. Разработчики DnsSwitcher не управляют этими серверами и не несут ответственности за обработку или утечку данных на стороне их операторов в пределах, допускаемых применимым законодательством.
->
-> Перед первой проверкой или подключением оставьте только серверы, операторам которых вы доверяете. Измените список в **«Настройки» → «DNS-серверы»** и нажмите **«Сохранить»**. В серверной версии отредактируйте `dns.config`.
+Open DnsSwitcher from the applications menu. Linux requires an active `systemd-resolved` instance handling system name resolution. The desktop app uses PolicyKit to request permission for DNS changes.
 
-- **Левый клик по значку DnsSwitcher** открывает главное окно. Если значок скрыт, разверните список значков рядом с часами. На вкладке **«Проверка DNS»** нажмите **«Проверить DNS»**, чтобы увидеть рейтинг и доступность сайтов с восстановлением исходного DNS после замера. На вкладке **«Настройки»** можно изменить список DNS-серверов и проверяемых сайтов.
-- **«Подключить» в строке результата** назначает выбранный DNS с протоколом из этой строки. При включённой опции **«Автоматически подключать WARP»** приложение подключает туннель. Если WARP не подключится, предыдущий DNS будет восстановлен. Новый замер не запускается.
-- **Правый клик по значку → «Подключить»** запускает свежий замер в фоне и назначает подходящий DNS выбранному адаптеру.
-- **Правый клик по значку → «Отключить»** возвращает автоматический IPv4 DNS и отключает Cloudflare WARP, если он запущен.
+### Compare and switch
 
-Если для сервера указан HTTPS-адрес, DnsSwitcher сначала проверяет его по DoH. Если через DoH не удалось получить IPv4 хотя бы для одного проверяемого домена, DnsSwitcher повторяет замер этого сервера через обычный DNS. При подключении Windows использует протокол, с которым сервер прошёл проверку. Чтобы сразу использовать обычный DNS для конкретного сервера, очистите его HTTPS-адрес в **«Настройки» → «DNS-серверы»** или замените его на `null` в `dns.config`.
+1. Open **Настройки** (Settings), select your active network interface and save it. Review the DNS servers and sites to test.
+2. Open **Проверка DNS** (DNS check). Clear **Проверить с WARP** to test without a tunnel, then select **Проверить DNS**.
+3. Compare site availability and response times. Select **Подключить** (Connect) beside a result to apply it without another benchmark.
+4. Use **Отключить** (Disconnect) when finished. On Windows, this option is in the tray menu.
 
-Чтобы временно пропустить сервер, в **«Настройки» → «DNS-серверы»** снимите у него галочку **«Проверять»** и нажмите **«Сохранить»**. При следующем замере сервер появится в таблице со статусом «Отключено» без результатов тестов. Чтобы вернуть его в проверку, поставьте галочку обратно и сохраните список. При ручном редактировании `dns.config` тот же результат даёт префикс `disabled` перед IPv4.
+Windows tests DNS over HTTPS (DoH) when a server has an HTTPS endpoint. If a domain fails to resolve to IPv4 over DoH, the app retries that server using plain DNS. Linux applies plain IPv4 DNS and preserves IPv6 servers. Linux interface changes can be lost when an interface is recreated or the network service restarts.
 
-Кнопка **«Открыть папку конфигурации»** находится в **«Настройки» → «Основные»**. После редактирования файла вручную нажмите **«Обновить»** на вкладке **«DNS-серверы»** или **«Проверяемые сайты»**, чтобы загрузить изменения в редактор.
+### Optional integrations
 
-### Cloudflare WARP
+Cloudflare WARP and Zapret are separate components. A manual WARP test temporarily applies each candidate’s DNS settings, restores the original DNS list and leaves WARP disconnected. Check the automatic WARP connection setting before applying a result.
 
-Откройте **«Настройки» → «WARP»**. Если клиент отсутствует, ознакомьтесь с условиями Cloudflare и нажмите **«Установить WARP»**. DnsSwitcher скачает MSI с сайта Cloudflare, проверит подпись издателя и откроет штатный установщик. Завершите установку, примите условия в окне Cloudflare и выберите режим **«Только трафик» (Traffic only)**. Кнопка **«Проверить WARP»** покажет, готов ли клиент к работе с DnsSwitcher. Обновления WARP устанавливаются средствами Cloudflare.
+The Windows Zapret configuration test stops active connections and switches the adapter to automatic DNS. See the [detailed Russian guide](README.ru.md#zapret) for setup and side effects.
 
-Для подключения WARP из трея оставьте включённой опцию **«Автоматически подключать WARP»** в основных настройках DnsSwitcher. Она включена по умолчанию. Если вы пользуетесь DnsSwitcher без WARP, снимите галочку и сохраните настройки.
+## Command line
 
-На вкладке **«Проверка DNS»** по умолчанию включена галочка **«Проверить с WARP»**. Снимите её, чтобы проверить DNS и доступность сайтов без туннеля. При проверке с WARP DnsSwitcher назначает DNS каждого кандидата, подключает WARP и проверяет сайты. Перед сменой DNS приложение отключает WARP. Ручная проверка восстанавливает исходный DNS и оставляет WARP выключенным. Команда **«Подключить»** из трея при включённой опции **«Автоматически подключать WARP»** оставляет первый подходящий DNS и WARP включёнными.
+Windows installs the CLI with the application. In PowerShell, run
 
-## Zapret
+```powershell
+& "$env:ProgramFiles\DnsSwitcher\dnsswitcher.exe" --help
+```
 
-На вкладке **Zapret** нажмите **«Установить Zapret 2.0.0»**. Если выбрана или автоматически найдена папка Flowseal 1.10.4, при первом открытии вкладки DnsSwitcher предложит обновиться. Также доступна кнопка **«Перейти на Zapret 2.0.0»**. DnsSwitcher скачивает официальный ZIP Flowseal, проверяет SHA-256, распаковывает его в отдельную папку версии в `%ProgramFiles%\DnsSwitcher Components` и выбирает новую папку. Установленные компоненты сохраняются при удалении DnsSwitcher. После переустановки программа сама ищет их в этой папке, начиная с 2.0.0. Если в настройках осталась рабочая папка, DnsSwitcher использует её.
+On Linux Server, extract the archive to a dedicated directory and open it in a terminal. No separate .NET installation is required. Replace `eth0` with the interface name returned by the first command.
 
-После перехода запустите тест конфигураций и включите Zapret по результатам нового отчёта. Если нужно вернуться к 1.10.4, сначала выключите Zapret 2.0.0, затем выберите прежнюю папку с `service.bat`. Через **«Выбрать папку с Zapret»** также можно указать уже распакованный Flowseal 2.0.0.
-
-- **«Тест конфигураций Zapret»** отключает WARP, возвращает DNS выбранного адаптера в автоматический режим, останавливает активный Zapret и запускает все конфигурации в стандартном режиме HTTP/ping. Отчёт остаётся на вкладке. После теста предыдущие подключения выключены.
-- **«Включить Zapret»** запускает лучшую стратегию из последнего отчёта. Если отчёту больше суток, можно повторить тесты или сразу использовать прежний результат.
-- **«Выключить Zapret»** останавливает службу или запущенный отдельно Zapret. Для управления Zapret Windows запрашивает права администратора.
-
-## Автозапуск и удаление
-
-Автозапуск можно отключить в **«Настройки» → «Основные»**. Чтобы удалить программу, откройте **«Параметры Windows» → «Приложения» → «Установленные приложения» → DnsSwitcher → «Удалить»**. Деинсталлятор удаляет приложение, службу и пользовательские настройки.
-
-## Linux Desktop
-
-Установите скачанный пакет командой `sudo apt install ./DnsSwitcher-Linux-Desktop-x64.deb` и откройте **DnsSwitcher** в меню приложений. В основных настройках выберите и сохраните сетевой интерфейс. Настройки также позволяют редактировать список DNS-серверов и проверяемые сайты.
-
-На вкладке **«Проверка DNS»** можно запустить замер, подключиться к лучшему или выбрать конкретный сервер из результата. При включённом автоподключении WARP подключается и при выборе конкретного DNS. Для записи DNS приложение запрашивает права через PolicyKit. Для проверки с WARP нужный DNS временно назначается перед проверкой каждого кандидата. По завершении ручного замера DnsSwitcher отключает WARP и восстанавливает прежний список DNS. Значок в области уведомлений доступен в графической среде с поддержкой системного трея.
-
-- **WARP.** Установите [официальный клиент Cloudflare](https://developers.cloudflare.com/warp-client/get-started/linux/) и выполните регистрацию. Вкладка **WARP** показывает статус, проверяет и переключает режим **Traffic only**, подключает и отключает туннель. Для Linux Server Cloudflare предлагает пакет без графической оболочки `cloudflare-mesh`. Установка, регистрация и обновления выполняются средствами Cloudflare.
-- **Zapret.** Установите и настройте [нативный Zapret от bol-van](https://github.com/bol-van/zapret2) по инструкции проекта. Вкладка **Zapret** показывает статус, включает и выключает существующую службу `zapret2.service` или `zapret.service`. Кнопка **«Диагностика»** открывает в терминале интерактивный `blockcheck2.sh` или `blockcheck.sh` из штатной папки установки. Перед диагностикой остановите службу.
-
-## Командная строка
-
-На Windows консольная команда устанавливается вместе с приложением. В PowerShell запустите `& "$env:ProgramFiles\DnsSwitcher\dnsswitcher.exe" --help`. Для записи DNS консоль использует ту же службу Windows, что и приложение в трее. Вместо имени интерфейса можно указать его GUID.
-
-На Linux Server скачайте `DnsSwitcher-Linux-Server-x64.tar.gz` и распакуйте в отдельную папку. Отдельная установка .NET не нужна. Для изменения DNS на Linux служба `systemd-resolved` должна быть запущена и использоваться для системного разрешения имён. Команды `connect`, `disconnect`, `test --warp` и `zapret start/stop` на Linux требуют прав root. Для постоянной установки разместите файлы в папке, доступной для записи администратору, например `/opt/dnsswitcher-server`.
-
-```bash
+```sh
 ./dnsswitcher interfaces
 ./dnsswitcher status --interface eth0
 ./dnsswitcher test --interface eth0
-sudo ./dnsswitcher connect --interface eth0
-sudo ./dnsswitcher connect --interface eth0 --dns 1.1.1.1
-sudo ./dnsswitcher disconnect --interface eth0
-./dnsswitcher warp status
-./dnsswitcher warp traffic-only
-sudo ./dnsswitcher test --interface eth0 --warp
-./dnsswitcher zapret status
-sudo ./dnsswitcher zapret start
 ```
 
-`connect` без `--dns` выбирает лучший сервер после проверки. `--dns` сразу применяет включённую запись из `dns.config`. Обычный `test` проверяет серверы и сайты без изменения системного DNS. `test --warp` использует временные настройки DNS и восстанавливает их после замера. `connect --warp` сохраняет первый успешный DNS и подключение WARP. Вместе с `--dns` этот флаг подключает WARP с указанным сервером без нового замера. `warp stop` отключает туннель. `--plain` на Windows позволяет использовать обычный DNS вместо DoH. В Linux применяется обычный IPv4 DNS. Команды `zapret start` и `zapret stop` на Windows требуют консоль администратора и предварительно установленную службу Zapret.
+Run the following commands individually as needed.
 
-В Linux изменения относятся к выбранному интерфейсу и действуют до восстановления предыдущего списка, пересоздания интерфейса или перезапуска сетевой службы. DnsSwitcher сохраняет существующие IPv6-серверы и восстанавливает прежний список командой `disconnect`. Системные правила маршрутизации DNS остаются в ведении текущей конфигурации `systemd-resolved`.
+| Linux command | Effect |
+| --- | --- |
+| `sudo ./dnsswitcher connect --interface eth0` | Test and apply the best server |
+| `sudo ./dnsswitcher connect --interface eth0 --dns 1.1.1.1` | Apply an enabled address from the configuration |
+| `sudo ./dnsswitcher disconnect --interface eth0` | Restore the previous DNS list |
 
-Консоль читает пользовательские конфиги DnsSwitcher на Windows и `~/.config/dnsswitcher` (или `$XDG_CONFIG_HOME/dnsswitcher`) на Linux. Если файла нет, используются настройки из архива или установщика. Чтобы применить свои настройки при запуске через `sudo`, передайте абсолютный путь к папке с `dns.config` и `servicesToUnblock.config` через `--config-dir`. Код выхода `0` означает успех, `1` — сбой, `2` — ошибку аргументов, `3` — отсутствие подходящих DNS, `130` — отмену.
+On Linux, `connect`, `disconnect` and `test --warp` require root. On Windows, add `--plain` to a test or connection to use plain DNS.
 
-## Стандартные конфиги для релиза
+### Configuration
 
-1. В **«Настройки» → «Основные»** нажмите **«Открыть папку конфигурации»** и возьмите свои рабочие файлы `dns.config` и `servicesToUnblock.config`.
-2. На GitHub откройте папку [`defaults/`](defaults/) в ветке, из которой будете выпускать релиз. Через **Add file → Upload files** загрузите оба файла в UTF-8 с теми же именами и сохраните изменения коммитом.
-3. Создайте тег релиза на коммите с этими файлами и опубликуйте релиз. GitHub Actions проверит формат конфигов и включит в установщик версии файлов из этого тега.
+Edit servers and test sites in Settings. The release defaults are [dns.config](defaults/dns.config) and [servicesToUnblock.config](defaults/servicesToUnblock.config). Linux reads user settings from `$XDG_CONFIG_HOME/dnsswitcher` or `~/.config/dnsswitcher`. When running through `sudo`, use `--config-dir` with an absolute directory path to select your own files for a test or connection.
 
-При первом запуске DnsSwitcher создаёт пользовательские конфиги на основе файлов из установщика. При обновлении установщик обновляет стандартные файлы, а настройки и списки существующих пользователей сохраняются.
+Exit codes are `0` for success, `1` for failure, `2` for invalid arguments, `3` for no suitable DNS server and `130` for cancellation.
 
-## Сборка из исходников
+## Updates
 
-Для сборки установщика на Windows нужны .NET 10 SDK, PowerShell 7 и Inno Setup 6. Выполните в корне репозитория:
+Desktop checks for stable releases at startup and asks before installing. It verifies the package size and SHA-256 digest. For Server, run `dnsswitcher update` (or `./dnsswitcher update` from the extracted Linux directory). Linux Server keeps the old directory alongside the new version and needs write access to the parent directory.
 
-```powershell
+## Build and test
+
+Use the .NET 10 SDK. Run the tests from the repository root.
+
+```sh
 dotnet run --project tests/DnsSwitcher.Tests -c Release
-./installer/Build.ps1
 ```
 
-Готовый файл появится в `artifacts/installer/DnsSwitcher-Setup-x64.exe`. Установите его по инструкции выше. Дополнительные сведения о проекте есть в [аналитике](ANALYTICS.md) и [описании архитектуры](ARCHITECTURE.md).
+For Windows installers, use PowerShell 7 and Inno Setup 6 with [Build.ps1](installer/Build.ps1). For Linux packages, see [BuildLinux.sh](installer/BuildLinux.sh).
 
-## Лицензии
+[Design notes](ANALYTICS.md) and [architecture](ARCHITECTURE.md) are in Russian.
 
-Код DnsSwitcher распространяется по [лицензии MIT](LICENSE). Устанавливаемые по запросу сторонние компоненты сохраняют свои условия.
+## License
 
-- [Flowseal Zapret 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0) и [bol-van Zapret2](https://github.com/bol-van/zapret2) распространяются по MIT. В архиве Flowseal также присутствуют [WinDivert](https://github.com/basil00/WinDivert/blob/master/LICENSE) под LGPL 3.0 или GPL 2.0 и библиотека [Cygwin](https://cygwin.com/licensing.html) под LGPL 3.0 или более поздней версии.
-- [Cloudflare WARP](https://developers.cloudflare.com/warp-client/get-started/windows/) распространяется на [условиях Cloudflare](https://www.cloudflare.com/application/terms/).
-
-## Обновление DnsSwitcher
-
-Начиная с v0.6.0 Desktop при открытии проверяет последний стабильный релиз в GitHub. Если для вашей редакции опубликована более новая сборка, приложение предложит обновиться. Закрытие окна или отмена оставляют текущую версию. При согласии DnsSwitcher скачивает пакет подходящей редакции и проверяет его размер и SHA‑256 перед установкой.
-
-Windows запускает штатный установщик, после чего DnsSwitcher можно открыть заново. Linux Desktop устанавливает обновление через APT с подтверждением PolicyKit и открывает обновлённое приложение. Пользовательские настройки и списки хранятся отдельно от программы.
-
-Для Server запустите `dnsswitcher update` в терминале и подтвердите установку. Linux Server обновляет отдельную папку, в которую распакована сборка, и сохраняет предыдущую версию рядом. Папка должна содержать файлы сборки, а пользователь должен иметь право записи в родительский каталог.
+DnsSwitcher is licensed under the [MIT License](LICENSE). Optional components retain their own [licenses and terms](README.ru.md#лицензии).
